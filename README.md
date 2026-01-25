@@ -27,7 +27,7 @@ Using the PDQ production foundation (county/district/field/lease/operator cycles
 ## Architecture at a glance
 
 ### Services (Docker Compose)
-- **nginx**: reverse proxy (single entrypoint on `:3535`)
+- **nginx**: reverse proxy (single entrypoint on `:3636`)
 - **api**: NestJS backend (Fastify adapter) on `:3000`
 - **web**: React frontend on `:5173`
 - **db**: PostgreSQL on `:5432`
@@ -38,9 +38,9 @@ Using the PDQ production foundation (county/district/field/lease/operator cycles
 - **ClickHouse** (Uptrace storage)
 
 Service URLs (dev):
-- App: `http://localhost:3535`
-- API: `http://localhost:3535/api`
-- Swagger: `http://localhost:3535/api/docs`
+- App: `http://localhost:3636`
+- API: `http://localhost:3636/api`
+- Swagger: `http://localhost:3636/api/docs`
 - Uptrace: `http://localhost:14318`
 
 ---
@@ -103,7 +103,7 @@ cp .env.example .env
 ```
 
 Key environment variables include:
-- `APP_URL=http://localhost:3535`
+- `APP_URL=http://localhost:3636`
 - `POSTGRES_*` connection settings
 - `JWT_SECRET` (min 32 chars), access/refresh TTLs
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`

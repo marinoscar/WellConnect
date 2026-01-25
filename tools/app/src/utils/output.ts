@@ -74,10 +74,10 @@ export function blank(): void {
  */
 export function printServiceUrls(includeOtel: boolean = false): void {
   blank();
-  info('Application:  http://localhost:3535');
-  info('API:          http://localhost:3535/api');
-  info('Swagger UI:   http://localhost:3535/api/docs');
-  info('API Health:   http://localhost:3535/api/health/live');
+  info('Application:  http://localhost:3636');
+  info('API:          http://localhost:3636/api');
+  info('Swagger UI:   http://localhost:3636/api/docs');
+  info('API Health:   http://localhost:3636/api/health/live');
   if (includeOtel) {
     info('Uptrace:      http://localhost:14318');
   }
