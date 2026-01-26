@@ -37,6 +37,7 @@ model User {
   allowlistEntry            AllowedEmail?    @relation("AllowlistClaimedBy")
   deviceCodes               DeviceCode[]     @relation("UserDeviceCodes")
   storageObjects            StorageObject[]  @relation("UserStorageObjects")
+  importJobs                ImportJob[]      @relation("UserImportJobs")
 
   @@map("users")
 }
@@ -284,4 +285,56 @@ model StorageObjectChunk {
   @@unique([objectId, partNumber])
   @@index([objectId])
   @@map("storage_object_chunks")
+}
+
+// =============================================================================
+// Import Jobs
+// =============================================================================
+
+enum ImportJobStatus {
+  pending
+  downloading
+  extracting
+  loading
+  cleanup
+  completed
+  failed
+  cancelled
+}
+
+model ImportJob {
+  id             String          @id @default(uuid()) @db.Uuid
+  handlerType    String          @map("handler_type") // e.g., 'texas-rrc-pdq', 'oklahoma-occ'
+  status         ImportJobStatus @default(pending)
+
+  // Progress tracking
+  currentPhase   String?         @map("current_phase") // Phase name from handler's phase list
+  currentFile    String?         @map("current_file") // Current file being processed
+  totalFiles     Int             @default(0) @map("total_files")
+  processedFiles Int             @default(0) @map("processed_files")
+  totalRows      BigInt          @default(0) @map("total_rows")
+  processedRows  BigInt          @default(0) @map("processed_rows")
+
+  // Handler-specific config and metadata (flexible JSONB)
+  config         Json?           @db.JsonB // Handler configuration (validated against handler's configSchema)
+  metadata       Json?           @db.JsonB // Logs, errors, phase details
+
+  // File management
+  downloadPath   String?         @map("download_path")
+
+  // Timestamps
+  startedAt      DateTime?       @map("started_at") @db.Timestamptz
+  completedAt    DateTime?       @map("completed_at") @db.Timestamptz
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  createdBy      User            @relation("UserImportJobs", fields: [createdById], references: [id])
+  createdById    String          @map("created_by_id") @db.Uuid
+  runId          BigInt?         @map("run_id") // FK to run.ingestion_run after successful load
+
+  @@index([handlerType])
+  @@index([status])
+  @@index([createdById])
+  @@map("import_jobs")
 }

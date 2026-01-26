@@ -45,6 +45,10 @@ const PERMISSIONS = [
   { name: 'storage:read', description: 'Read object metadata, get download URLs' },
   { name: 'storage:write', description: 'Upload, update metadata' },
   { name: 'storage:delete_any', description: 'Admin: delete any object' },
+
+  // Import jobs management
+  { name: 'imports:read', description: 'View import jobs' },
+  { name: 'imports:write', description: 'Create/retry/cancel import jobs' },
 ] as const;
 
 // Role to permissions mapping
@@ -62,6 +66,8 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     'storage:read',
     'storage:write',
     'storage:delete_any',
+    'imports:read',
+    'imports:write',
   ],
   contributor: [
     'user_settings:read',
