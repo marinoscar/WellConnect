@@ -330,7 +330,7 @@ describe('TexasRrcPdqLoadPhase', () => {
         // Mock the progress callback invocation
         duckDbService.loadDsvToPostgres.mockImplementation(async (options) => {
           if (options.onProgress) {
-            options.onProgress(250); // Simulate progress callback
+            options.onProgress(250, 250); // Simulate progress callback
           }
           return BigInt(250);
         });

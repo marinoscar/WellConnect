@@ -9,7 +9,10 @@ export interface DuckDbLoadOptions {
   runId: bigint;
   minCycleYear?: number;
   shouldFilterByCycleYear: boolean;
-  onProgress?: (loaded: number) => void;
+  onProgress?: (loaded: number, total: number) => void;
+  chunkSizeRows?: number;     // Rows per chunk (default 1,000,000 for ~500MB)
+  maxRetries?: number;        // Default 3
+  retryWaitSeconds?: number;  // Default 5
 }
 
 @Injectable()
@@ -26,12 +29,22 @@ export class DuckDbService implements OnModuleDestroy {
   }
 
   /**
-   * Load a DSV file into PostgreSQL using DuckDB.
+   * Load a DSV file into PostgreSQL using DuckDB with chunked inserts.
    * This method TRUNCATES the target table before loading (full refresh).
    * Files up to 12GB are handled without loading into memory.
    */
   async loadDsvToPostgres(options: DuckDbLoadOptions): Promise<bigint> {
-    const { filePath, tableName, runId, minCycleYear, shouldFilterByCycleYear, onProgress } = options;
+    const {
+      filePath,
+      tableName,
+      runId,
+      minCycleYear,
+      shouldFilterByCycleYear,
+      onProgress,
+      chunkSizeRows = 1_000_000,
+      maxRetries = 3,
+      retryWaitSeconds = 5,
+    } = options;
     const fileName = path.basename(filePath);
 
     this.logger.log(`Starting DuckDB load for ${fileName} -> ${tableName}`);
@@ -61,6 +74,37 @@ export class DuckDbService implements OnModuleDestroy {
         throw new Error(`No columns found in ${fileName}`);
       }
 
+      // Build WHERE clause for cycle year filtering
+      const whereClause = shouldFilterByCycleYear && minCycleYear
+        ? `WHERE TRY_CAST(cycle_year AS INTEGER) >= ${minCycleYear}`
+        : '';
+
+      // Count total rows (single file scan)
+      this.logger.log(`Counting rows in ${fileName}...`);
+      const totalRows = await this.countRows(connection, filePath, whereClause);
+      this.logger.log(`Total rows to load: ${totalRows}`);
+
+      if (totalRows === 0) {
+        this.logger.log(`No rows to load from ${fileName}`);
+        return BigInt(0);
+      }
+
+      // Calculate number of chunks
+      const chunkCount = Math.ceil(totalRows / chunkSizeRows);
+      this.logger.log(`Loading in ${chunkCount} chunk(s) of ${chunkSizeRows} rows each`);
+
+      // Split schema and table name
+      const [schema, table] = tableName.split('.');
+
+      // Truncate the table before loading (full refresh)
+      this.logger.log(`Truncating ${tableName} before load...`);
+      const truncateSql = `TRUNCATE TABLE pg.${schema}.${table};`;
+      await this.executeQuery(connection, truncateSql);
+
+      // Create staging table from CSV (single file scan)
+      this.logger.log(`Creating staging table from ${fileName}...`);
+      await this.createStagingTable(connection, filePath, columns, whereClause);
+
       // Build column list (lowercase for PostgreSQL)
       const columnNames = columns.map(c => c.toLowerCase());
 
@@ -73,53 +117,43 @@ export class DuckDbService implements OnModuleDestroy {
       // Build the column list for INSERT (run_id + columns + row_hash)
       const insertColumns = ['run_id', ...columnNames, 'row_hash'].join(', ');
 
-      // Build WHERE clause for cycle year filtering
-      const whereClause = shouldFilterByCycleYear && minCycleYear
-        ? `WHERE TRY_CAST(cycle_year AS INTEGER) >= ${minCycleYear}`
-        : '';
+      // Insert data in chunks
+      let loadedSoFar = 0;
+      for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++) {
+        const offset = chunkIndex * chunkSizeRows;
+        const limit = chunkSizeRows;
 
-      // Split schema and table name
-      const [schema, table] = tableName.split('.');
+        this.logger.debug(`Inserting chunk ${chunkIndex + 1}/${chunkCount} (offset=${offset}, limit=${limit})`);
 
-      // Truncate the table before loading (full refresh)
-      this.logger.log(`Truncating ${tableName} before load...`);
-      const truncateSql = `TRUNCATE TABLE pg.${schema}.${table};`;
-      await this.executeQuery(connection, truncateSql);
+        const rowsInserted = await this.insertChunkWithRetry(connection, {
+          schema,
+          table,
+          insertColumns,
+          selectColumns,
+          hashExpression,
+          runId,
+          offset,
+          limit,
+          maxRetries,
+          retryWaitSeconds,
+        });
 
-      // Build and execute the INSERT statement
-      const insertSql = `
-        INSERT INTO pg.${schema}.${table} (${insertColumns})
-        SELECT
-          ${runId}::BIGINT as run_id,
-          ${selectColumns},
-          ${hashExpression} as row_hash
-        FROM read_csv('${filePath.replace(/\\/g, '/')}',
-          delim='}',
-          header=true,
-          ignore_errors=true,
-          parallel=true,
-          all_varchar=true
-        )
-        ${whereClause};
-      `;
+        loadedSoFar += rowsInserted;
 
-      this.logger.debug(`Executing DuckDB INSERT for ${fileName}`);
-      await this.executeQuery(connection, insertSql);
+        if (onProgress) {
+          onProgress(loadedSoFar, totalRows);
+        }
 
-      // Query the count of inserted rows from PostgreSQL
-      const countResult = await this.executeQuery<{ count: string }>(
-        connection,
-        `SELECT COUNT(*)::VARCHAR as count FROM pg.${schema}.${table} WHERE run_id = ${runId};`
-      );
-
-      const rowsLoaded = BigInt(countResult[0]?.count || '0');
-      this.logger.log(`Loaded ${rowsLoaded} rows from ${fileName} using DuckDB`);
-
-      if (onProgress) {
-        onProgress(Number(rowsLoaded));
+        this.logger.debug(`Chunk ${chunkIndex + 1}/${chunkCount} complete: ${rowsInserted} rows inserted (${loadedSoFar}/${totalRows} total)`);
       }
 
-      return rowsLoaded;
+      // Drop staging table
+      this.logger.debug(`Dropping staging table...`);
+      await this.executeQuery(connection, 'DROP TABLE staging;');
+
+      this.logger.log(`Loaded ${loadedSoFar} rows from ${fileName} using DuckDB`);
+
+      return BigInt(loadedSoFar);
     } catch (error) {
       const err = error as Error;
       this.logger.error(`DuckDB load failed for ${fileName}: ${err.message}`, err.stack);
@@ -167,6 +201,140 @@ export class DuckDbService implements OnModuleDestroy {
       this.logger.error(`Failed to read DSV columns: ${err.message}`);
       throw error;
     }
+  }
+
+  /**
+   * Count total rows in DSV file after applying filter
+   */
+  private async countRows(
+    connection: duckdb.Connection,
+    filePath: string,
+    whereClause: string
+  ): Promise<number> {
+    const countResult = await this.executeQuery<{ count: number }>(
+      connection,
+      `SELECT COUNT(*) as count
+       FROM read_csv('${filePath.replace(/\\/g, '/')}',
+         delim='}',
+         header=true,
+         ignore_errors=true,
+         parallel=true,
+         all_varchar=true
+       )
+       ${whereClause};`
+    );
+
+    return countResult[0]?.count || 0;
+  }
+
+  /**
+   * Create temporary staging table from CSV file
+   */
+  private async createStagingTable(
+    connection: duckdb.Connection,
+    filePath: string,
+    columns: string[],
+    whereClause: string
+  ): Promise<void> {
+    const selectColumns = columns.map(col => `"${col}"`).join(', ');
+
+    const createTableSql = `
+      CREATE TEMP TABLE staging AS
+      SELECT ${selectColumns}
+      FROM read_csv('${filePath.replace(/\\/g, '/')}',
+        delim='}',
+        header=true,
+        ignore_errors=true,
+        parallel=true,
+        all_varchar=true
+      )
+      ${whereClause};
+    `;
+
+    await this.executeQuery(connection, createTableSql);
+  }
+
+  /**
+   * Insert a chunk with retry logic
+   */
+  private async insertChunkWithRetry(
+    connection: duckdb.Connection,
+    options: {
+      schema: string;
+      table: string;
+      insertColumns: string;
+      selectColumns: string;
+      hashExpression: string;
+      runId: bigint;
+      offset: number;
+      limit: number;
+      maxRetries: number;
+      retryWaitSeconds: number;
+    }
+  ): Promise<number> {
+    const {
+      schema,
+      table,
+      insertColumns,
+      selectColumns,
+      hashExpression,
+      runId,
+      offset,
+      limit,
+      maxRetries,
+      retryWaitSeconds,
+    } = options;
+
+    let lastError: Error | null = null;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (attempt > 0) {
+        const waitMs = retryWaitSeconds * 1000 * Math.pow(2, attempt - 1);
+        this.logger.warn(
+          `Chunk at offset ${offset} retry ${attempt}/${maxRetries} after ${waitMs}ms`
+        );
+        await this.sleep(waitMs);
+      }
+
+      try {
+        const insertSql = `
+          INSERT INTO pg.${schema}.${table} (${insertColumns})
+          SELECT
+            ${runId}::BIGINT as run_id,
+            ${selectColumns},
+            ${hashExpression} as row_hash
+          FROM staging
+          LIMIT ${limit} OFFSET ${offset};
+        `;
+
+        await this.executeQuery(connection, insertSql);
+
+        // Count rows inserted (for this chunk)
+        const countResult = await this.executeQuery<{ count: number }>(
+          connection,
+          `SELECT COUNT(*) as count FROM staging LIMIT ${limit} OFFSET ${offset};`
+        );
+
+        return countResult[0]?.count || 0;
+      } catch (error) {
+        lastError = error as Error;
+        if (attempt === maxRetries) {
+          throw new Error(
+            `Failed to insert chunk at offset ${offset} after ${maxRetries} retries: ${lastError.message}`
+          );
+        }
+      }
+    }
+
+    // Should never reach here, but TypeScript needs this
+    throw lastError || new Error('Unknown error during chunk insert');
+  }
+
+  /**
+   * Sleep for specified milliseconds
+   */
+  private sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
   }
 
   /**
