@@ -26,6 +26,9 @@ export interface SystemSettingsValue {
   };
   imports: {
     extractionStartYear: number;
+    chunkSizeBytes: number;
+    maxRetries: number;
+    retryWaitSeconds: number;
   };
 }
 
@@ -49,5 +52,8 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingsValue = {
   features: {},
   imports: {
     extractionStartYear: 2023,
+    chunkSizeBytes: 524_288_000, // 500 MB
+    maxRetries: 3,
+    retryWaitSeconds: 5,
   },
 };

@@ -29,7 +29,15 @@ export const systemSettingsSchema = z.object({
   features: z.record(z.string(), z.boolean()),
   imports: z.object({
     extractionStartYear: z.number().int().min(1900).max(2100).default(2023),
-  }).default({ extractionStartYear: 2023 }),
+    chunkSizeBytes: z.number().int().min(1_048_576).max(10_737_418_240).default(524_288_000), // 1MB - 10GB, default 500MB
+    maxRetries: z.number().int().min(0).max(10).default(3),
+    retryWaitSeconds: z.number().int().min(1).max(300).default(5),
+  }).default({
+    extractionStartYear: 2023,
+    chunkSizeBytes: 524_288_000,
+    maxRetries: 3,
+    retryWaitSeconds: 5,
+  }),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

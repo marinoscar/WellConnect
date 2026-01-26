@@ -107,7 +107,12 @@ describe('SystemSettingsService', () => {
       const newSettings: SystemSettingsValue = {
         ui: { allowUserThemeOverride: false },
         features: { newFeature: true },
-        imports: { extractionStartYear: 2023 },
+        imports: {
+          extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
+        },
       };
 
       mockPrisma.systemSettings.upsert.mockResolvedValue({
@@ -149,7 +154,12 @@ describe('SystemSettingsService', () => {
       const newSettings: SystemSettingsValue = {
         ui: { allowUserThemeOverride: true },
         features: {},
-        imports: { extractionStartYear: 2023 },
+        imports: {
+          extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
+        },
       };
 
       mockPrisma.systemSettings.upsert.mockResolvedValue({
@@ -176,7 +186,12 @@ describe('SystemSettingsService', () => {
       const newSettings: SystemSettingsValue = {
         ui: { allowUserThemeOverride: false },
         features: {},
-        imports: { extractionStartYear: 2023 },
+        imports: {
+          extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
+        },
       };
 
       mockPrisma.systemSettings.upsert.mockResolvedValue({
