@@ -5,7 +5,9 @@
       "Bash(then ls \"c:\\\\git\\\\EnterpriseAppBase\\\\apps\\\\web\\\\src\\\\hooks\")",
       "Bash(else echo \"Directory does not exist\")",
       "Bash(fi)",
-      "Bash(docker compose:*)"
+      "Bash(docker compose:*)",
+      "Bash(docker network prune:*)",
+      "Bash(docker ps:*)"
     ]
   }
 }
