@@ -6,6 +6,7 @@ import { showAuthMenu } from './auth-menu.js';
 import { showApiMenu } from './api-menu.js';
 import { showStorageMenu } from './storage-menu.js';
 import { showSyncMenu } from './sync-menu.js';
+import { showImporterMenu } from './importer-menu.js';
 import { showSettingsMenu } from './settings-menu.js';
 import * as output from '../utils/output.js';
 import { getIcon } from '../utils/config.js';
@@ -55,6 +56,10 @@ export async function showMainMenu(): Promise<void> {
             value: 'sync',
           },
           {
+            name: `${getIcon('📥', '>')} Data Importer (import external data)`,
+            value: 'importer',
+          },
+          {
             name: `${getIcon('⚙️', '>')} Settings (API URL, config...)`,
             value: 'settings',
           },
@@ -88,6 +93,9 @@ export async function showMainMenu(): Promise<void> {
         break;
       case 'sync':
         await showSyncMenu();
+        break;
+      case 'importer':
+        await showImporterMenu();
         break;
       case 'settings':
         await showSettingsMenu();

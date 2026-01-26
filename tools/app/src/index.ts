@@ -12,6 +12,7 @@ import { registerHealthCommands } from './commands/health.js';
 import { registerConfigCommands } from './commands/config.js';
 import { registerStorageCommands } from './commands/storage.js';
 import { registerSyncCommands } from './commands/sync.js';
+import { registerImporterCommands } from './commands/importer.js';
 import { showMainMenu } from './interactive/main-menu.js';
 
 const program = new Command();
@@ -34,6 +35,7 @@ registerHealthCommands(program);
 registerConfigCommands(program);
 registerStorageCommands(program);
 registerSyncCommands(program);
+registerImporterCommands(program);
 
 // Add help examples
 program.addHelpText(
@@ -83,6 +85,14 @@ Examples:
     $ app sync run ./folder  # Sync files to cloud
     $ app sync status ./folder # Check sync status
     $ app sync reset ./folder  # Reset sync state
+
+  Importer:
+    $ app importer handlers  # List available handlers
+    $ app importer start     # Start new import job
+    $ app importer list      # List import jobs
+    $ app importer status    # Get job status
+    $ app importer logs      # Stream job logs
+    $ app importer retry     # Retry failed job
 
   Interactive:
     $ app                    # Launch interactive menu
