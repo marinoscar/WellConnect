@@ -8,6 +8,8 @@ import {
   Query,
   HttpCode,
   HttpStatus,
+  Sse,
+  MessageEvent,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -15,6 +17,8 @@ import {
   ApiResponse,
   ApiParam,
 } from '@nestjs/swagger';
+import { Observable, Subject, filter, map, takeUntil, merge, fromEvent, interval } from 'rxjs';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
@@ -28,13 +32,21 @@ import {
   ImportHandlerDetailDto,
   ListHandlersResponseDto,
 } from './dto';
+import {
+  IMPORT_EVENTS,
+  ImportProgressEvent,
+  ImportCompleteEvent,
+} from './events';
 
 @ApiTags('imports')
 @Controller('imports')
 export class ImportsController {
+  private readonly jobStreams = new Map<string, Subject<void>>();
+
   constructor(
     private readonly importsService: ImportsService,
     private readonly handlerRegistry: ImportHandlerRegistry,
+    private readonly emitter: EventEmitter2,
   ) {}
 
   // ==================== Handler Endpoints ====================
@@ -125,5 +137,81 @@ export class ImportsController {
   @ApiResponse({ status: 400, description: 'Job cannot be cancelled' })
   async cancelJob(@Param('id') id: string): Promise<void> {
     await this.importsService.cancelJob(id);
+  }
+
+  @Get('jobs/:id/stream')
+  @Auth({ permissions: [PERMISSIONS.IMPORTS_READ] })
+  @ApiOperation({ summary: 'Stream job progress via SSE' })
+  @ApiParam({ name: 'id', description: 'Job ID' })
+  @ApiResponse({ status: 200, description: 'SSE stream of progress events' })
+  @Sse()
+  async streamJobProgress(@Param('id') id: string): Promise<Observable<MessageEvent>> {
+    // Verify job exists
+    await this.importsService.getJob(id);
+
+    // Create a subject to signal stream end
+    const endSubject = new Subject<void>();
+    this.jobStreams.set(id, endSubject);
+
+    // Create observables for each event type
+    const progress$ = fromEvent(this.emitter, IMPORT_EVENTS.PROGRESS).pipe(
+      filter((event: ImportProgressEvent) => event.jobId === id),
+      map((event): MessageEvent => ({
+        type: 'progress',
+        data: JSON.stringify(event),
+      })),
+    );
+
+    const phaseStart$ = fromEvent(this.emitter, IMPORT_EVENTS.PHASE_START).pipe(
+      filter((event: any) => event.jobId === id),
+      map((event): MessageEvent => ({
+        type: 'phase_start',
+        data: JSON.stringify(event),
+      })),
+    );
+
+    const phaseComplete$ = fromEvent(this.emitter, IMPORT_EVENTS.PHASE_COMPLETE).pipe(
+      filter((event: any) => event.jobId === id),
+      map((event): MessageEvent => ({
+        type: 'phase_complete',
+        data: JSON.stringify(event),
+      })),
+    );
+
+    const fileProgress$ = fromEvent(this.emitter, IMPORT_EVENTS.FILE_PROGRESS).pipe(
+      filter((event: any) => event.jobId === id),
+      map((event): MessageEvent => ({
+        type: 'file_progress',
+        data: JSON.stringify(event),
+      })),
+    );
+
+    const complete$ = fromEvent(this.emitter, IMPORT_EVENTS.COMPLETE).pipe(
+      filter((event: ImportCompleteEvent) => event.jobId === id),
+      map((event): MessageEvent => ({
+        type: 'complete',
+        data: JSON.stringify(event),
+      })),
+    );
+
+    // Heartbeat to keep connection alive
+    const heartbeat$ = interval(30000).pipe(
+      map((): MessageEvent => ({
+        type: 'heartbeat',
+        data: JSON.stringify({ timestamp: new Date().toISOString() }),
+      })),
+    );
+
+    // Merge all streams and take until job completes or connection closes
+    return merge(
+      progress$,
+      phaseStart$,
+      phaseComplete$,
+      fileProgress$,
+      complete$,
+      heartbeat$,
+    ).pipe(
+      takeUntil(endSubject),
+    );
   }
 }

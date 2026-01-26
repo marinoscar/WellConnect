@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ImportHandlerRegistry } from './handlers/import-handler.registry';
+import { ImportProcessingService } from './processing';
 import { CreateImportJobDto, ListImportJobsDto, ImportJobResponseDto } from './dto';
 import { ImportJob, ImportJobStatus, User } from '@prisma/client';
 
@@ -11,6 +12,7 @@ export class ImportsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly handlerRegistry: ImportHandlerRegistry,
+    private readonly processingService: ImportProcessingService,
   ) {}
 
   /**
@@ -53,6 +55,14 @@ export class ImportsService {
     });
 
     this.logger.log(`Created import job ${job.id} with handler ${dto.handlerType}`);
+
+    // Start processing asynchronously (fire and forget)
+    setImmediate(() => {
+      this.processingService.processJob(job.id).catch(error => {
+        this.logger.error(`Failed to process job ${job.id}: ${error.message}`);
+      });
+    });
+
     return job;
   }
 
