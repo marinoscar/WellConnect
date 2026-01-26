@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ImportHandlerRegistry } from '../handlers/import-handler.registry';
 import { ImportPhaseContext, ImportPhaseResult } from '../handlers/import-phase.interface';
 import { ImportJob, ImportJobStatus } from '@prisma/client';
+import { IMPORT_EVENTS } from '../events';
 
 @Injectable()
 export class ImportProcessingService {
@@ -31,6 +32,15 @@ export class ImportProcessingService {
       throw new Error(`Job ${jobId} not found`);
     }
 
+    // Helper to check if job was cancelled
+    const checkCancelled = async (): Promise<boolean> => {
+      const currentJob = await this.prisma.importJob.findUnique({
+        where: { id: jobId },
+        select: { status: true },
+      });
+      return currentJob?.status === 'cancelled';
+    };
+
     const handler = this.handlerRegistry.getOrThrow(job.handlerType);
     const workDir = path.join(this.baseWorkDir, jobId);
     fs.mkdirSync(workDir, { recursive: true });
@@ -52,10 +62,14 @@ export class ImportProcessingService {
 
     try {
       for (const phase of handler.phases) {
-        // Check if job was cancelled
-        const currentJob = await this.prisma.importJob.findUnique({ where: { id: jobId } });
-        if (currentJob?.status === 'cancelled') {
-          this.logger.log(`Job ${jobId} was cancelled`);
+        // Check if job was cancelled before starting phase
+        if (await checkCancelled()) {
+          this.logger.log(`Job ${jobId} was cancelled before phase ${phase.name}`);
+          this.emitter.emit(IMPORT_EVENTS.COMPLETE, {
+            jobId,
+            status: 'cancelled' as const,
+            message: `Cancelled before ${phase.name} phase`,
+          });
           return;
         }
 
@@ -63,7 +77,7 @@ export class ImportProcessingService {
         await this.updateJobPhase(jobId, phase.name);
 
         this.logger.log(`Executing phase: ${phase.name} for job ${jobId}`);
-        this.emitter.emit('import.phase.start', { jobId, phase: phase.name });
+        this.emitter.emit(IMPORT_EVENTS.PHASE_START, { jobId, phase: phase.name });
 
         previousResult = await phase.execute(context, previousResult);
 
@@ -71,11 +85,25 @@ export class ImportProcessingService {
           throw new Error(`Phase ${phase.name} failed: ${previousResult.message}`);
         }
 
-        this.emitter.emit('import.phase.complete', {
+        this.emitter.emit(IMPORT_EVENTS.PHASE_COMPLETE, {
           jobId,
           phase: phase.name,
           result: previousResult
         });
+
+        // Check if job was cancelled during phase
+        if (await checkCancelled()) {
+          this.logger.log(`Job ${jobId} was cancelled during phase ${phase.name}`);
+          if (phase.rollback) {
+            await phase.rollback(context);
+          }
+          this.emitter.emit(IMPORT_EVENTS.COMPLETE, {
+            jobId,
+            status: 'cancelled' as const,
+            message: `Cancelled during ${phase.name} phase`,
+          });
+          return;
+        }
       }
 
       // Mark job as completed
@@ -87,7 +115,7 @@ export class ImportProcessingService {
         },
       });
 
-      this.emitter.emit('import.complete', { jobId, status: 'completed' });
+      this.emitter.emit(IMPORT_EVENTS.COMPLETE, { jobId, status: 'completed' });
       this.logger.log(`Job ${jobId} completed successfully`);
 
     } catch (error) {
@@ -109,7 +137,7 @@ export class ImportProcessingService {
         },
       });
 
-      this.emitter.emit('import.complete', {
+      this.emitter.emit(IMPORT_EVENTS.COMPLETE, {
         jobId,
         status: 'failed',
         error: err.message

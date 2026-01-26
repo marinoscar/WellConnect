@@ -30,8 +30,9 @@ export interface ImportPhaseCompleteEvent {
 
 export interface ImportCompleteEvent {
   jobId: string;
-  status: 'completed' | 'failed';
+  status: 'completed' | 'failed' | 'cancelled';
   error?: string;
+  message?: string;
   runId?: string;
   duration?: number;
 }

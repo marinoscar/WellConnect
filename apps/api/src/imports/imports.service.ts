@@ -1,9 +1,11 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import { ImportHandlerRegistry } from './handlers/import-handler.registry';
 import { ImportProcessingService } from './processing';
 import { CreateImportJobDto, ListImportJobsDto, ImportJobResponseDto } from './dto';
 import { ImportJob, ImportJobStatus, User } from '@prisma/client';
+import { IMPORT_EVENTS } from './events';
 
 @Injectable()
 export class ImportsService {
@@ -13,6 +15,7 @@ export class ImportsService {
     private readonly prisma: PrismaService,
     private readonly handlerRegistry: ImportHandlerRegistry,
     private readonly processingService: ImportProcessingService,
+    private readonly emitter: EventEmitter2,
   ) {}
 
   /**
@@ -113,33 +116,76 @@ export class ImportsService {
       throw new BadRequestException(`Cannot cancel job in status: ${job.status}`);
     }
 
-    return this.prisma.importJob.update({
+    const updatedJob = await this.prisma.importJob.update({
       where: { id },
       data: {
         status: 'cancelled',
         completedAt: new Date(),
+        metadata: {
+          ...(job.metadata as object || {}),
+          cancelledAt: new Date().toISOString(),
+          cancelledDuringPhase: job.currentPhase,
+        },
       },
     });
+
+    // Emit cancellation event
+    this.emitter.emit(IMPORT_EVENTS.COMPLETE, {
+      jobId: id,
+      status: 'cancelled',
+      message: `Job cancelled during ${job.currentPhase || 'pending'} phase`,
+    });
+
+    this.logger.log(`Job ${id} cancelled`);
+    return updatedJob;
   }
 
   /**
-   * Retry a failed job
+   * Retry a failed job - creates new job with same config
    */
   async retryJob(id: string, user: User): Promise<ImportJob> {
     const job = await this.getJob(id);
 
-    if (job.status !== 'failed') {
-      throw new BadRequestException(`Cannot retry job in status: ${job.status}. Only failed jobs can be retried.`);
+    const retryableStatuses: ImportJobStatus[] = ['failed', 'cancelled'];
+    if (!retryableStatuses.includes(job.status)) {
+      throw new BadRequestException(
+        `Cannot retry job in status: ${job.status}. Only failed or cancelled jobs can be retried.`
+      );
     }
 
     // Create a new job with same configuration
-    return this.createJob(
+    const newJob = await this.createJob(
       {
         handlerType: job.handlerType,
         config: job.config as Record<string, unknown>,
       },
       user,
     );
+
+    // Link the retry to original job
+    await this.prisma.importJob.update({
+      where: { id: newJob.id },
+      data: {
+        metadata: {
+          ...(newJob.metadata as object || {}),
+          retriedFromJobId: id,
+        },
+      },
+    });
+
+    // Update original job metadata
+    await this.prisma.importJob.update({
+      where: { id },
+      data: {
+        metadata: {
+          ...(job.metadata as object || {}),
+          retriedAsJobId: newJob.id,
+        },
+      },
+    });
+
+    this.logger.log(`Job ${id} retried as new job ${newJob.id}`);
+    return newJob;
   }
 
   /**
