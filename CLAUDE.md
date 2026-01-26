@@ -403,35 +403,7 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 - `IMPORT_MAX_CONCURRENT_JOBS` - Max concurrent imports (default: 1)
 - `IMPORT_CLEANUP_HOURS` - Hours before cleaning stale jobs (default: 24)
 
-### Import Chunk and Retry Settings (System Settings)
-
-The import system uses DuckDB for efficient bulk loading of large DSV files (up to 12GB). Files are loaded in configurable chunks with automatic retry on failure.
-
-| Setting | Type | Default | Range | Description |
-|---------|------|---------|-------|-------------|
-| `chunkSizeBytes` | number | 524,288,000 (500MB) | 1MB - 10GB | Approximate size of each chunk. Larger chunks = fewer commits, smaller = more progress updates |
-| `maxRetries` | number | 3 | 0-10 | Max retry attempts per chunk on transient failures |
-| `retryWaitSeconds` | number | 5 | 1-300 | Base wait time between retries. Uses exponential backoff (5s, 10s, 20s...) |
-
-**How Chunking Works:**
-1. DuckDB counts total rows in the DSV file
-2. Creates a temporary staging table (single file scan)
-3. Inserts rows in chunks using LIMIT/OFFSET on staging table
-4. Emits progress after each chunk for real-time UI updates
-5. Cleans up staging table after completion
-
-**Retry Behavior:**
-- On chunk failure, waits `retryWaitSeconds * 2^(attempt-1)` before retry
-- After `maxRetries` exhausted, job is marked as failed
-- Successfully inserted chunks are NOT rolled back
-- Retry from the beginning if job is retried
-
-**Example Configuration via API:**
-```bash
-curl -X PATCH http://localhost:3636/api/system-settings \
-  -H "Content-Type: application/json" \
-  -d '{"imports": {"chunkSizeBytes": 100000000, "maxRetries": 5, "retryWaitSeconds": 10}}'
-```
+See [docs/DATA_IMPORTS.md](docs/DATA_IMPORTS.md) for detailed import configuration, chunking settings, retry mechanism, and architecture.
 
 ## Common Patterns
 
