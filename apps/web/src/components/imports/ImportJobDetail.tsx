@@ -1,0 +1,426 @@
+import {
+  Box,
+  Paper,
+  Typography,
+  Chip,
+  LinearProgress,
+  Button,
+  Grid,
+  Divider,
+  List,
+  ListItem,
+  ListItemText,
+  CircularProgress,
+} from '@mui/material';
+import {
+  CheckCircle as CheckIcon,
+  RadioButtonUnchecked as PendingIcon,
+  PlayArrow as RunningIcon,
+  Cancel as CancelIcon,
+  Refresh as RefreshIcon,
+  ArrowBack as BackIcon,
+} from '@mui/icons-material';
+import type { ImportJob, ImportJobStatus } from '../../types/import';
+import type { StreamState } from '../../hooks/useJobStream';
+
+interface ImportJobDetailProps {
+  job: ImportJob;
+  streamState?: StreamState;
+  onCancel?: () => void;
+  onRetry?: () => void;
+  onBack?: () => void;
+}
+
+const STATUS_COLORS: Record<
+  ImportJobStatus,
+  'default' | 'primary' | 'success' | 'error' | 'warning'
+> = {
+  pending: 'default',
+  downloading: 'primary',
+  extracting: 'primary',
+  loading: 'primary',
+  cleanup: 'primary',
+  completed: 'success',
+  failed: 'error',
+  cancelled: 'warning',
+};
+
+const RUNNING_STATUSES: ImportJobStatus[] = [
+  'pending',
+  'downloading',
+  'extracting',
+  'loading',
+  'cleanup',
+];
+
+const PHASE_ORDER = ['downloading', 'extracting', 'loading', 'cleanup'];
+
+export function ImportJobDetail({
+  job,
+  streamState,
+  onCancel,
+  onRetry,
+  onBack,
+}: ImportJobDetailProps) {
+  const formatDuration = (
+    startedAt: string | undefined,
+    completedAt: string | undefined,
+  ) => {
+    if (!startedAt) return 'Not started';
+
+    const start = new Date(startedAt).getTime();
+    const end = completedAt ? new Date(completedAt).getTime() : Date.now();
+    const durationMs = end - start;
+
+    const seconds = Math.floor(durationMs / 1000);
+    const minutes = Math.floor(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+
+    if (hours > 0) {
+      return `${hours}h ${minutes % 60}m`;
+    } else if (minutes > 0) {
+      return `${minutes}m ${seconds % 60}s`;
+    } else {
+      return `${seconds}s`;
+    }
+  };
+
+  const formatBytes = (bytes: number) => {
+    if (bytes === 0) return '0 Bytes';
+    const k = 1024;
+    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return Math.round((bytes / Math.pow(k, i)) * 100) / 100 + ' ' + sizes[i];
+  };
+
+  const formatNumber = (num: string | number) => {
+    const n = typeof num === 'string' ? parseInt(num, 10) : num;
+    if (isNaN(n)) return '0';
+    return n.toLocaleString();
+  };
+
+  const isRunning = RUNNING_STATUSES.includes(job.status);
+  const canCancel = isRunning && onCancel;
+  const canRetry = job.status === 'failed' && onRetry;
+
+  const getPhaseStatus = (phase: string): 'pending' | 'running' | 'completed' => {
+    if (streamState?.phases.has(phase)) {
+      return streamState.phases.get(phase)!.status;
+    }
+
+    const phaseIndex = PHASE_ORDER.indexOf(phase);
+    const currentPhaseIndex = PHASE_ORDER.indexOf(job.status);
+
+    if (currentPhaseIndex === -1 || phaseIndex === -1) {
+      return 'pending';
+    }
+
+    if (phaseIndex < currentPhaseIndex) return 'completed';
+    if (phaseIndex === currentPhaseIndex) return 'running';
+    return 'pending';
+  };
+
+  const getPhaseProgress = (phase: string): number => {
+    if (streamState?.phases.has(phase)) {
+      return streamState.phases.get(phase)!.progress;
+    }
+
+    const status = getPhaseStatus(phase);
+    if (status === 'completed') return 100;
+    if (status === 'pending') return 0;
+
+    // For running phase without stream data, show indeterminate
+    return 0;
+  };
+
+  const renderPhaseIcon = (status: 'pending' | 'running' | 'completed') => {
+    switch (status) {
+      case 'completed':
+        return <CheckIcon sx={{ color: 'success.main', fontSize: 20 }} />;
+      case 'running':
+        return <RunningIcon sx={{ color: 'primary.main', fontSize: 20 }} />;
+      case 'pending':
+        return <PendingIcon sx={{ color: 'text.disabled', fontSize: 20 }} />;
+    }
+  };
+
+  const renderFileProgress = () => {
+    if (!streamState?.fileProgress || streamState.fileProgress.size === 0) {
+      return null;
+    }
+
+    return (
+      <Box sx={{ mt: 2, ml: 4 }}>
+        {Array.from(streamState.fileProgress.entries()).map(([file, progress]) => {
+          const percent = progress.total > 0 ? Math.round((progress.loaded / progress.total) * 100) : 0;
+          return (
+            <Box key={file} sx={{ mb: 1 }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
+                <Typography variant="caption" sx={{ fontFamily: 'monospace' }}>
+                  {file}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {formatBytes(progress.loaded)} / {formatBytes(progress.total)}
+                </Typography>
+              </Box>
+              <LinearProgress variant="determinate" value={percent} sx={{ height: 4 }} />
+            </Box>
+          );
+        })}
+      </Box>
+    );
+  };
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', alignItems: 'center', mb: 3 }}>
+        {onBack && (
+          <Button
+            startIcon={<BackIcon />}
+            onClick={onBack}
+            sx={{ mr: 2 }}
+          >
+            Back
+          </Button>
+        )}
+        <Box sx={{ flex: 1 }}>
+          <Typography variant="h5" component="h1" gutterBottom>
+            Import Job Details
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+            {job.id}
+          </Typography>
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          {canRetry && (
+            <Button
+              variant="outlined"
+              startIcon={<RefreshIcon />}
+              onClick={onRetry}
+            >
+              Retry
+            </Button>
+          )}
+          {canCancel && (
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<CancelIcon />}
+              onClick={onCancel}
+            >
+              Cancel
+            </Button>
+          )}
+        </Box>
+      </Box>
+
+      <Grid container spacing={3}>
+        <Grid item xs={12} md={8}>
+          <Paper sx={{ p: 3, mb: 3 }}>
+            <Typography variant="h6" gutterBottom>
+              Status
+            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
+              <Chip
+                label={job.status}
+                color={STATUS_COLORS[job.status]}
+                sx={{ textTransform: 'capitalize' }}
+              />
+              {streamState?.connected && (
+                <Chip
+                  label="Live"
+                  color="success"
+                  size="small"
+                  icon={<CircularProgress size={12} sx={{ color: 'inherit' }} />}
+                />
+              )}
+            </Box>
+
+            {streamState?.message && (
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                {streamState.message}
+              </Typography>
+            )}
+
+            <Divider sx={{ my: 2 }} />
+
+            <Typography variant="h6" gutterBottom>
+              Phases
+            </Typography>
+
+            <List>
+              {PHASE_ORDER.map((phase) => {
+                const status = getPhaseStatus(phase);
+                const progress = getPhaseProgress(phase);
+
+                return (
+                  <ListItem key={phase} sx={{ py: 1, px: 0 }}>
+                    <Box sx={{ width: '100%' }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
+                        {renderPhaseIcon(status)}
+                        <Typography
+                          variant="body1"
+                          sx={{
+                            ml: 1,
+                            textTransform: 'capitalize',
+                            fontWeight: status === 'running' ? 600 : 400,
+                          }}
+                        >
+                          {phase}
+                        </Typography>
+                      </Box>
+                      {status !== 'pending' && (
+                        <Box sx={{ ml: 4 }}>
+                          <LinearProgress
+                            variant={status === 'running' && progress === 0 ? 'indeterminate' : 'determinate'}
+                            value={progress}
+                            sx={{ height: 6, borderRadius: 1 }}
+                          />
+                          {status === 'running' && progress > 0 && (
+                            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
+                              {progress}%
+                            </Typography>
+                          )}
+                        </Box>
+                      )}
+                      {status === 'running' && phase === 'loading' && renderFileProgress()}
+                    </Box>
+                  </ListItem>
+                );
+              })}
+            </List>
+          </Paper>
+        </Grid>
+
+        <Grid item xs={12} md={4}>
+          <Paper sx={{ p: 3 }}>
+            <Typography variant="h6" gutterBottom>
+              Information
+            </Typography>
+
+            <Box sx={{ mb: 2 }}>
+              <Typography variant="caption" color="text.secondary">
+                Handler Type
+              </Typography>
+              <Typography variant="body2">{job.handlerType}</Typography>
+            </Box>
+
+            <Divider sx={{ my: 2 }} />
+
+            <Box sx={{ mb: 2 }}>
+              <Typography variant="caption" color="text.secondary">
+                Duration
+              </Typography>
+              <Typography variant="body2">
+                {formatDuration(job.startedAt, job.completedAt)}
+              </Typography>
+            </Box>
+
+            <Divider sx={{ my: 2 }} />
+
+            <Box sx={{ mb: 2 }}>
+              <Typography variant="caption" color="text.secondary">
+                Files Processed
+              </Typography>
+              <Typography variant="body2">
+                {formatNumber(job.processedFiles)} / {formatNumber(job.totalFiles)}
+              </Typography>
+            </Box>
+
+            <Divider sx={{ my: 2 }} />
+
+            <Box sx={{ mb: 2 }}>
+              <Typography variant="caption" color="text.secondary">
+                Rows Processed
+              </Typography>
+              <Typography variant="body2">
+                {formatNumber(job.processedRows)} / {formatNumber(job.totalRows)}
+              </Typography>
+            </Box>
+
+            {job.currentFile && (
+              <>
+                <Divider sx={{ my: 2 }} />
+                <Box sx={{ mb: 2 }}>
+                  <Typography variant="caption" color="text.secondary">
+                    Current File
+                  </Typography>
+                  <Typography
+                    variant="body2"
+                    sx={{
+                      fontFamily: 'monospace',
+                      fontSize: '0.75rem',
+                      wordBreak: 'break-all',
+                    }}
+                  >
+                    {job.currentFile}
+                  </Typography>
+                </Box>
+              </>
+            )}
+
+            <Divider sx={{ my: 2 }} />
+
+            <Box sx={{ mb: 2 }}>
+              <Typography variant="caption" color="text.secondary">
+                Created
+              </Typography>
+              <Typography variant="body2">
+                {new Date(job.createdAt).toLocaleString()}
+              </Typography>
+            </Box>
+
+            {job.startedAt && (
+              <>
+                <Divider sx={{ my: 2 }} />
+                <Box sx={{ mb: 2 }}>
+                  <Typography variant="caption" color="text.secondary">
+                    Started
+                  </Typography>
+                  <Typography variant="body2">
+                    {new Date(job.startedAt).toLocaleString()}
+                  </Typography>
+                </Box>
+              </>
+            )}
+
+            {job.completedAt && (
+              <>
+                <Divider sx={{ my: 2 }} />
+                <Box sx={{ mb: 2 }}>
+                  <Typography variant="caption" color="text.secondary">
+                    Completed
+                  </Typography>
+                  <Typography variant="body2">
+                    {new Date(job.completedAt).toLocaleString()}
+                  </Typography>
+                </Box>
+              </>
+            )}
+
+            {job.runId && (
+              <>
+                <Divider sx={{ my: 2 }} />
+                <Box>
+                  <Typography variant="caption" color="text.secondary">
+                    Run ID
+                  </Typography>
+                  <Typography
+                    variant="body2"
+                    sx={{
+                      fontFamily: 'monospace',
+                      fontSize: '0.75rem',
+                      wordBreak: 'break-all',
+                    }}
+                  >
+                    {job.runId}
+                  </Typography>
+                </Box>
+              </>
+            )}
+          </Paper>
+        </Grid>
+      </Grid>
+    </Box>
+  );
+}

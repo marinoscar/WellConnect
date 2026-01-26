@@ -19,6 +19,7 @@ const UserSettingsPage = lazy(() => import('./pages/UserSettingsPage'));
 const SystemSettingsPage = lazy(() => import('./pages/SystemSettingsPage'));
 const UserManagementPage = lazy(() => import('./pages/UserManagementPage'));
 const ImportsPage = lazy(() => import('./pages/ImportsPage'));
+const ImportJobDetailPage = lazy(() => import('./pages/ImportJobDetailPage'));
 
 // Test login page (development only)
 const TestLoginPage = import.meta.env.PROD
@@ -52,6 +53,7 @@ function AppRoutes() {
                 <Route path="/" element={<HomePage />} />
                 <Route path="/settings" element={<UserSettingsPage />} />
                 <Route path="/imports" element={<ImportsPage />} />
+                <Route path="/imports/:id" element={<ImportJobDetailPage />} />
                 <Route path="/admin/users" element={<UserManagementPage />} />
                 <Route path="/admin/settings" element={<SystemSettingsPage />} />
               </Route>

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Container,
   Typography,
@@ -23,7 +24,7 @@ import {
   useCancelImportJob,
 } from '../hooks/useImportJobs';
 import { useImportHandlers } from '../hooks/useImportHandlers';
-import type { ImportJobStatus } from '../types/import';
+import type { ImportJobStatus, ImportJob } from '../types/import';
 
 const ALL_STATUSES: (ImportJobStatus | 'all')[] = [
   'all',
@@ -38,6 +39,7 @@ const ALL_STATUSES: (ImportJobStatus | 'all')[] = [
 ];
 
 export default function ImportsPage() {
+  const navigate = useNavigate();
   const { jobs, total, page: currentPage, limit, isLoading, error, fetchJobs } = useImportJobs();
   const { handlers, fetchHandlers } = useImportHandlers();
   const { retryJob } = useRetryImportJob();
@@ -108,6 +110,10 @@ export default function ImportsPage() {
   const handleDialogSuccess = () => {
     setPage(0);
     loadJobs();
+  };
+
+  const handleJobClick = (job: ImportJob) => {
+    navigate(`/imports/${job.id}`);
   };
 
   const enabledHandlers = handlers.filter((h) => h.enabled);
@@ -202,6 +208,7 @@ export default function ImportsPage() {
               jobs={jobs}
               onRetry={handleRetry}
               onCancel={handleCancel}
+              onJobClick={handleJobClick}
             />
             {total > 0 && (
               <Paper sx={{ mt: 2 }}>
