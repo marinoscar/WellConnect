@@ -16,6 +16,7 @@ import {
   Settings as SettingsIcon,
   AdminPanelSettings as AdminIcon,
   People as PeopleIcon,
+  CloudUpload as CloudUploadIcon,
 } from '@mui/icons-material';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -45,6 +46,12 @@ export function Sidebar({ open, onClose }: SidebarProps) {
       icon: <SettingsIcon />,
       path: '/settings',
       visible: true,
+    },
+    {
+      label: 'Data Imports',
+      icon: <CloudUploadIcon />,
+      path: '/imports',
+      visible: isAdmin,
     },
     {
       label: 'User Management',
