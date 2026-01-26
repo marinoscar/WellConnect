@@ -1304,6 +1304,366 @@ The storage system provides file upload and management capabilities with support
 
 ---
 
+### Imports
+
+The imports system provides a framework for importing external data into the application. Admins can create import jobs, monitor progress in real-time via SSE, and manage job lifecycle.
+
+**All import endpoints require Admin role (`imports:read` or `imports:write` permissions)**
+
+#### List Import Handlers
+
+`GET /api/imports/handlers`
+
+**Requires:** `imports:read` permission
+
+List all available import handlers and their capabilities.
+
+**Response:**
+```json
+{
+  "data": [
+    {
+      "type": "texas-rrc-pdq",
+      "name": "Texas RRC PDQ Data Importer",
+      "description": "Imports Production Data Query (PDQ) data from Texas Railroad Commission",
+      "version": "1.0.0",
+      "capabilities": {
+        "supportsIncremental": false,
+        "supportsFiltering": false,
+        "estimatedDuration": "5-10 minutes"
+      }
+    }
+  ]
+}
+```
+
+---
+
+#### Get Handler Details
+
+`GET /api/imports/handlers/:type`
+
+**Requires:** `imports:read` permission
+
+Get detailed information about a specific import handler, including its configuration schema.
+
+**Parameters:**
+- `type` (string) - Handler type identifier (e.g., "texas-rrc-pdq")
+
+**Response:**
+```json
+{
+  "data": {
+    "type": "texas-rrc-pdq",
+    "name": "Texas RRC PDQ Data Importer",
+    "description": "Imports Production Data Query (PDQ) data from Texas Railroad Commission",
+    "version": "1.0.0",
+    "capabilities": {
+      "supportsIncremental": false,
+      "supportsFiltering": false,
+      "estimatedDuration": "5-10 minutes"
+    },
+    "configSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  }
+}
+```
+
+**Error Cases:**
+- 404 Not Found - Handler type not found
+
+---
+
+#### Create Import Job
+
+`POST /api/imports/jobs`
+
+**Requires:** `imports:write` permission
+
+Create a new import job. The job will be queued and executed asynchronously.
+
+**Request Body:**
+```json
+{
+  "handlerType": "texas-rrc-pdq",
+  "config": {}
+}
+```
+
+**Fields:**
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `handlerType` | string | Yes | Type of import handler to use |
+| `config` | object | No | Handler-specific configuration (validated against handler's schema) |
+
+**Response:**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "handlerType": "texas-rrc-pdq",
+    "status": "pending",
+    "config": {},
+    "createdAt": "2024-01-01T00:00:00.000Z",
+    "createdBy": {
+      "id": "uuid",
+      "email": "admin@example.com"
+    }
+  }
+}
+```
+
+**Error Cases:**
+- 400 Bad Request - Invalid handler type or config
+- 409 Conflict - Another job of this type is already running (when handler doesn't support concurrent execution)
+
+---
+
+#### List Import Jobs
+
+`GET /api/imports/jobs`
+
+**Requires:** `imports:read` permission
+
+List import jobs with pagination, filtering, and sorting.
+
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `page` | number | 1 | Page number |
+| `pageSize` | number | 20 | Items per page (max 100) |
+| `status` | enum | - | Filter by status: `pending`, `running`, `completed`, `failed`, `cancelled` |
+| `handlerType` | string | - | Filter by handler type |
+| `sortBy` | enum | `createdAt` | Sort field: `createdAt`, `startedAt`, `completedAt` |
+| `sortOrder` | enum | `desc` | Sort order: `asc`, `desc` |
+
+**Response:**
+```json
+{
+  "data": [
+    {
+      "id": "uuid",
+      "handlerType": "texas-rrc-pdq",
+      "status": "completed",
+      "progress": {
+        "phase": "import",
+        "current": 1000,
+        "total": 1000,
+        "percentage": 100,
+        "message": "Import completed successfully"
+      },
+      "result": {
+        "recordsProcessed": 1000,
+        "recordsImported": 950,
+        "recordsSkipped": 50,
+        "errors": []
+      },
+      "createdAt": "2024-01-01T00:00:00.000Z",
+      "startedAt": "2024-01-01T00:00:05.000Z",
+      "completedAt": "2024-01-01T00:10:00.000Z",
+      "createdBy": {
+        "id": "uuid",
+        "email": "admin@example.com"
+      }
+    }
+  ],
+  "meta": {
+    "total": 50,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 3
+  }
+}
+```
+
+---
+
+#### Get Import Job
+
+`GET /api/imports/jobs/:id`
+
+**Requires:** `imports:read` permission
+
+Get detailed information about a specific import job.
+
+**Parameters:**
+- `id` (UUID) - Import job ID
+
+**Response:**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "handlerType": "texas-rrc-pdq",
+    "status": "running",
+    "config": {},
+    "progress": {
+      "phase": "download",
+      "current": 500,
+      "total": 1000,
+      "percentage": 50,
+      "message": "Downloading file (500 KB / 1000 KB)"
+    },
+    "result": null,
+    "error": null,
+    "createdAt": "2024-01-01T00:00:00.000Z",
+    "startedAt": "2024-01-01T00:00:05.000Z",
+    "completedAt": null,
+    "createdBy": {
+      "id": "uuid",
+      "email": "admin@example.com"
+    }
+  }
+}
+```
+
+**Status Values:**
+- `pending` - Job queued, waiting to start
+- `running` - Job currently executing
+- `completed` - Job finished successfully
+- `failed` - Job encountered an error
+- `cancelled` - Job was cancelled by user
+
+**Error Cases:**
+- 404 Not Found - Import job not found
+
+---
+
+#### Stream Job Progress (SSE)
+
+`GET /api/imports/jobs/:id/stream`
+
+**Requires:** `imports:read` permission
+
+Server-Sent Events (SSE) stream providing real-time progress updates for an import job.
+
+**Parameters:**
+- `id` (UUID) - Import job ID
+
+**Response:** SSE stream with events:
+
+**Event: `progress`**
+```json
+{
+  "phase": "import",
+  "current": 750,
+  "total": 1000,
+  "percentage": 75,
+  "message": "Importing records (750 / 1000)"
+}
+```
+
+**Event: `completed`**
+```json
+{
+  "recordsProcessed": 1000,
+  "recordsImported": 950,
+  "recordsSkipped": 50,
+  "errors": []
+}
+```
+
+**Event: `error`**
+```json
+{
+  "message": "Download failed: Connection timeout",
+  "code": "DOWNLOAD_ERROR"
+}
+```
+
+**Event: `cancelled`**
+```json
+{
+  "message": "Job cancelled by user"
+}
+```
+
+**Usage Example:**
+```javascript
+const eventSource = new EventSource('/api/imports/jobs/uuid/stream');
+
+eventSource.addEventListener('progress', (event) => {
+  const progress = JSON.parse(event.data);
+  console.log(`${progress.percentage}% - ${progress.message}`);
+});
+
+eventSource.addEventListener('completed', (event) => {
+  const result = JSON.parse(event.data);
+  console.log('Import completed:', result);
+  eventSource.close();
+});
+
+eventSource.addEventListener('error', (event) => {
+  const error = JSON.parse(event.data);
+  console.error('Import failed:', error);
+  eventSource.close();
+});
+```
+
+**Error Cases:**
+- 404 Not Found - Import job not found
+- Connection closes when job completes, fails, or is cancelled
+
+---
+
+#### Retry Failed Job
+
+`POST /api/imports/jobs/:id/retry`
+
+**Requires:** `imports:write` permission
+
+Retry a failed import job. Creates a new job with the same configuration.
+
+**Parameters:**
+- `id` (UUID) - Failed import job ID
+
+**Response:**
+```json
+{
+  "data": {
+    "id": "new-uuid",
+    "handlerType": "texas-rrc-pdq",
+    "status": "pending",
+    "config": {},
+    "createdAt": "2024-01-01T01:00:00.000Z",
+    "createdBy": {
+      "id": "uuid",
+      "email": "admin@example.com"
+    }
+  }
+}
+```
+
+**Error Cases:**
+- 404 Not Found - Import job not found
+- 400 Bad Request - Job is not in failed status
+
+---
+
+#### Cancel Import Job
+
+`DELETE /api/imports/jobs/:id`
+
+**Requires:** `imports:write` permission
+
+Cancel a running import job. Pending jobs will be removed from the queue, running jobs will be gracefully stopped.
+
+**Parameters:**
+- `id` (UUID) - Import job ID
+
+**Response:** HTTP 204 No Content
+
+**Error Cases:**
+- 404 Not Found - Import job not found
+- 400 Bad Request - Job is already completed, failed, or cancelled
+
+**Note:** Cancellation is best-effort. Some operations may complete before cancellation takes effect.
+
+---
+
 ### Health
 
 **Public endpoints** - Used for Kubernetes liveness/readiness probes.

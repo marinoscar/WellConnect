@@ -208,6 +208,15 @@ cd apps/api && npm run prisma:migrate
 
 # Note: Use npm scripts (prisma:*) instead of direct npx commands
 # They automatically construct DATABASE_URL from individual env vars
+
+# Import data management (via CLI tool)
+cd tools/app && npm run dev -- importer handlers           # List available handlers
+cd tools/app && npm run dev -- importer start --handler texas-rrc-pdq  # Start import
+cd tools/app && npm run dev -- importer list               # List import jobs
+cd tools/app && npm run dev -- importer status <id>        # Get job status
+cd tools/app && npm run dev -- importer logs <id> -f       # Stream job logs
+cd tools/app && npm run dev -- importer retry <id>         # Retry failed job
+cd tools/app && npm run dev -- importer cancel <id>        # Cancel running job
 ```
 
 ## Service URLs (Development)
@@ -266,6 +275,16 @@ cd apps/api && npm run prisma:migrate
 - `DELETE /api/storage/objects/:id` - Delete object
 - `PATCH /api/storage/objects/:id/metadata` - Update metadata
 
+### Imports (Admin-only)
+- `GET /api/imports/handlers` - List available import handlers
+- `GET /api/imports/handlers/:type` - Get handler details and config schema
+- `POST /api/imports/jobs` - Create new import job
+- `GET /api/imports/jobs` - List import jobs (paginated)
+- `GET /api/imports/jobs/:id` - Get import job details
+- `GET /api/imports/jobs/:id/stream` - SSE stream for real-time progress
+- `POST /api/imports/jobs/:id/retry` - Retry failed import job
+- `DELETE /api/imports/jobs/:id` - Cancel running import job
+
 ### Health
 - `GET /api/health/live` - Liveness check
 - `GET /api/health/ready` - Readiness check (includes DB)
@@ -285,6 +304,8 @@ cd apps/api && npm run prisma:migrate
 - `allowlist:read/write` - Allowlist management (Admin only)
 - `storage:read/write/delete` - Storage object access (own objects)
 - `storage:read_any/write_any/delete_any` - Storage object access (all objects, Admin only)
+- `imports:read` - View import jobs (Admin)
+- `imports:write` - Create/retry/cancel import jobs (Admin)
 
 ## Database Tables
 
@@ -300,6 +321,7 @@ cd apps/api && npm run prisma:migrate
 - `device_codes` - Device authorization codes (RFC 8628)
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
+- `import_jobs` - Import job tracking and progress
 
 ## Access Control: Email Allowlist
 
@@ -374,6 +396,12 @@ Note: `DATABASE_URL` is constructed automatically from these variables at runtim
 - `OTEL_ENABLED` - Enable OpenTelemetry (default: true)
 - `OTEL_EXPORTER_OTLP_ENDPOINT` - OTEL Collector endpoint
 - `UPTRACE_DSN` - Uptrace connection string
+
+**Imports:**
+- `IMPORT_TEMP_DIR` - Temp directory for downloads (default: system temp)
+- `IMPORT_BATCH_SIZE` - Rows per batch insert (default: 1000)
+- `IMPORT_MAX_CONCURRENT_JOBS` - Max concurrent imports (default: 1)
+- `IMPORT_CLEANUP_HOURS` - Hours before cleaning stale jobs (default: 24)
 
 ## Common Patterns
 
