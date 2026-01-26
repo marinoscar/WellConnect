@@ -7,6 +7,9 @@ export interface ExecOptions extends SpawnOptions {
 
 /**
  * Execute a command and return the exit code
+ *
+ * Note: shell option defaults to false for better cross-platform compatibility
+ * and proper output handling. Pass shell: true only when shell features are needed.
  */
 export function exec(
   command: string,
@@ -18,7 +21,6 @@ export function exec(
   return new Promise((resolve) => {
     const proc = spawn(command, args, {
       stdio: silent ? 'pipe' : 'inherit',
-      shell: true,
       ...spawnOptions,
     });
 
@@ -29,6 +31,9 @@ export function exec(
 
 /**
  * Execute a command and capture output
+ *
+ * Note: shell option defaults to false for better cross-platform compatibility.
+ * Pass shell: true only when shell features are needed.
  */
 export function execCapture(
   command: string,
@@ -38,7 +43,6 @@ export function execCapture(
   return new Promise((resolve) => {
     const proc = spawn(command, args, {
       stdio: 'pipe',
-      shell: true,
       ...options,
     });
 
@@ -66,6 +70,9 @@ export function execCapture(
 /**
  * Execute an interruptible command (Ctrl+C returns instead of exiting)
  * Useful for commands like `docker compose logs -f`
+ *
+ * Note: shell option defaults to false for better cross-platform compatibility.
+ * Pass shell: true only when shell features are needed.
  */
 export function execInterruptible(
   command: string,
@@ -77,7 +84,6 @@ export function execInterruptible(
   return new Promise((resolve) => {
     const proc = spawn(command, args, {
       stdio: silent ? 'pipe' : 'inherit',
-      shell: true,
       ...spawnOptions,
     });
 
