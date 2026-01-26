@@ -72,6 +72,12 @@ describe('System Settings Integration', () => {
     const newSettings: SystemSettingsValue = {
       ui: { allowUserThemeOverride: false },
       features: { newFeature: true },
+      imports: {
+        extractionStartYear: 2023,
+        chunkSizeBytes: 524_288_000,
+        maxRetries: 3,
+        retryWaitSeconds: 5,
+      },
     };
 
     it('should return 401 without auth', async () => {

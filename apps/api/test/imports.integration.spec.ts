@@ -54,8 +54,8 @@ describe('Imports (Integration)', () => {
         .set(authHeader(admin.accessToken))
         .expect(200);
 
-      expect(response.body).toHaveProperty('handlers');
-      expect(Array.isArray(response.body.handlers)).toBe(true);
+      expect(response.body.data).toHaveProperty('handlers');
+      expect(Array.isArray(response.body.data.handlers)).toBe(true);
     });
 
     it('should return list of handlers for contributor', async () => {
@@ -66,8 +66,8 @@ describe('Imports (Integration)', () => {
         .set(authHeader(contributor.accessToken))
         .expect(200);
 
-      expect(response.body).toHaveProperty('handlers');
-      expect(Array.isArray(response.body.handlers)).toBe(true);
+      expect(response.body.data).toHaveProperty('handlers');
+      expect(Array.isArray(response.body.data.handlers)).toBe(true);
     });
   });
 
@@ -95,12 +95,12 @@ describe('Imports (Integration)', () => {
         .set(authHeader(admin.accessToken))
         .expect(200);
 
-      expect(response.body).toHaveProperty('type', 'texas-rrc-pdq');
-      expect(response.body).toHaveProperty('name');
-      expect(response.body).toHaveProperty('description');
-      expect(response.body).toHaveProperty('enabled');
-      expect(response.body).toHaveProperty('defaultConfig');
-      expect(response.body).toHaveProperty('phases');
+      expect(response.body.data).toHaveProperty('type', 'texas-rrc-pdq');
+      expect(response.body.data).toHaveProperty('name');
+      expect(response.body.data).toHaveProperty('description');
+      expect(response.body.data).toHaveProperty('enabled');
+      expect(response.body.data).toHaveProperty('defaultConfig');
+      expect(response.body.data).toHaveProperty('phases');
     });
 
     it('should return 404 for unknown handler type', async () => {
@@ -167,9 +167,9 @@ describe('Imports (Integration)', () => {
         .send({ handlerType: 'texas-rrc-pdq', config: {} })
         .expect(201);
 
-      expect(response.body).toHaveProperty('id', 'job-1');
-      expect(response.body).toHaveProperty('handlerType', 'texas-rrc-pdq');
-      expect(response.body).toHaveProperty('status', 'pending');
+      expect(response.body.data).toHaveProperty('id', 'job-1');
+      expect(response.body.data).toHaveProperty('handlerType', 'texas-rrc-pdq');
+      expect(response.body.data).toHaveProperty('status', 'pending');
     });
 
     it('should create job with valid payload for contributor', async () => {
@@ -208,7 +208,7 @@ describe('Imports (Integration)', () => {
         .send({ handlerType: 'texas-rrc-pdq', config: {} })
         .expect(201);
 
-      expect(response.body).toHaveProperty('id', 'job-2');
+      expect(response.body.data).toHaveProperty('id', 'job-2');
     });
 
     it('should return 400 for invalid handler type', async () => {
@@ -318,7 +318,7 @@ describe('Imports (Integration)', () => {
       expect(response.body).toHaveProperty('data');
       expect(response.body).toHaveProperty('total', 1);
       expect(response.body).toHaveProperty('page', 1);
-      expect(response.body).toHaveProperty('limit', 10);
+      expect(response.body).toHaveProperty('limit', 20);
       expect(Array.isArray(response.body.data)).toBe(true);
       expect(response.body.data).toHaveLength(1);
     });

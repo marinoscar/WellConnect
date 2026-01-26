@@ -98,8 +98,8 @@ export class ImportsController {
     return {
       data: jobs.map(j => this.importsService.toResponseDto(j)),
       total,
-      page: Number(dto.page),
-      limit: Number(dto.limit),
+      page: dto.page ? Number(dto.page) : 1,
+      limit: dto.limit ? Number(dto.limit) : 20,
     };
   }
 
