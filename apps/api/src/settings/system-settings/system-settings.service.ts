@@ -139,6 +139,12 @@ export class SystemSettingsService {
       imports: {
         extractionStartYear:
           dto.imports?.extractionStartYear ?? current.imports.extractionStartYear,
+        chunkSizeBytes:
+          dto.imports?.chunkSizeBytes ?? current.imports.chunkSizeBytes,
+        maxRetries:
+          dto.imports?.maxRetries ?? current.imports.maxRetries,
+        retryWaitSeconds:
+          dto.imports?.retryWaitSeconds ?? current.imports.retryWaitSeconds,
       },
     };
 
