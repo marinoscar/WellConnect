@@ -11,6 +11,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           allowUserThemeOverride: true,
         },
         features: {},
+        imports: {
+          extractionStartYear: 2023,
+        },
       });
 
       expect(result.ui.allowUserThemeOverride).toBe(true);
@@ -22,6 +25,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           allowUserThemeOverride: false,
         },
         features: {},
+        imports: {
+          extractionStartYear: 2023,
+        },
       });
 
       expect(result.ui.allowUserThemeOverride).toBe(false);
@@ -32,6 +38,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         updateSystemSettingsSchema.parse({
           ui: {},
           features: {},
+          imports: {
+            extractionStartYear: 2023,
+          },
         }),
       ).toThrow();
     });
@@ -43,6 +52,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
             allowUserThemeOverride: 'true',
           },
           features: {},
+          imports: {
+            extractionStartYear: 2023,
+          },
         }),
       ).toThrow();
     });
@@ -51,6 +63,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
       expect(() =>
         updateSystemSettingsSchema.parse({
           features: {},
+          imports: {
+            extractionStartYear: 2023,
+          },
         }),
       ).toThrow();
     });
@@ -63,6 +78,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           allowUserThemeOverride: true,
         },
         features: {},
+        imports: {
+          extractionStartYear: 2023,
+        },
       });
 
       expect(result.features).toEqual({});
@@ -76,6 +94,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         features: {
           enableNotifications: true,
           enableAnalytics: false,
+        },
+        imports: {
+          extractionStartYear: 2023,
         },
       });
 
@@ -94,6 +115,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           features: {
             enableNotifications: 'true',
           },
+          imports: {
+            extractionStartYear: 2023,
+          },
         }),
       ).toThrow();
     });
@@ -104,6 +128,78 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           ui: {
             allowUserThemeOverride: true,
           },
+          imports: {
+            extractionStartYear: 2023,
+          },
+        }),
+      ).toThrow();
+    });
+  });
+
+  describe('imports field', () => {
+    it('should accept valid extractionStartYear', () => {
+      const result = updateSystemSettingsSchema.parse({
+        ui: {
+          allowUserThemeOverride: true,
+        },
+        features: {},
+        imports: {
+          extractionStartYear: 2024,
+        },
+      });
+
+      expect(result.imports.extractionStartYear).toBe(2024);
+    });
+
+    it('should reject non-integer extractionStartYear', () => {
+      expect(() =>
+        updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023.5,
+          },
+        }),
+      ).toThrow();
+    });
+
+    it('should reject year before 1900', () => {
+      expect(() =>
+        updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 1899,
+          },
+        }),
+      ).toThrow();
+    });
+
+    it('should reject year after 2100', () => {
+      expect(() =>
+        updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2101,
+          },
+        }),
+      ).toThrow();
+    });
+
+    it('should require imports field', () => {
+      expect(() =>
+        updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
         }),
       ).toThrow();
     });
@@ -119,6 +215,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           enableNotifications: true,
           enableAdvancedFeatures: false,
         },
+        imports: {
+          extractionStartYear: 2023,
+        },
       });
 
       expect(result).toEqual({
@@ -128,6 +227,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         features: {
           enableNotifications: true,
           enableAdvancedFeatures: false,
+        },
+        imports: {
+          extractionStartYear: 2023,
         },
       });
     });
@@ -191,6 +293,62 @@ describe('PatchSystemSettingsDto (PATCH)', () => {
     });
   });
 
+  describe('imports field', () => {
+    it('should make imports field optional', () => {
+      const result = patchSystemSettingsSchema.parse({});
+
+      expect(result.imports).toBeUndefined();
+    });
+
+    it('should accept partial imports with extractionStartYear', () => {
+      const result = patchSystemSettingsSchema.parse({
+        imports: {
+          extractionStartYear: 2024,
+        },
+      });
+
+      expect(result.imports?.extractionStartYear).toBe(2024);
+    });
+
+    it('should make extractionStartYear optional in imports', () => {
+      const result = patchSystemSettingsSchema.parse({
+        imports: {},
+      });
+
+      expect(result.imports).toEqual({});
+    });
+
+    it('should reject non-integer extractionStartYear', () => {
+      expect(() =>
+        patchSystemSettingsSchema.parse({
+          imports: {
+            extractionStartYear: 2023.5,
+          },
+        }),
+      ).toThrow();
+    });
+
+    it('should reject year before 1900', () => {
+      expect(() =>
+        patchSystemSettingsSchema.parse({
+          imports: {
+            extractionStartYear: 1899,
+          },
+        }),
+      ).toThrow();
+    });
+
+    it('should reject year after 2100', () => {
+      expect(() =>
+        patchSystemSettingsSchema.parse({
+          imports: {
+            extractionStartYear: 2101,
+          },
+        }),
+      ).toThrow();
+    });
+  });
+
   describe('partial updates', () => {
     it('should accept empty object (all fields optional)', () => {
       const result = patchSystemSettingsSchema.parse({});
@@ -226,6 +384,20 @@ describe('PatchSystemSettingsDto (PATCH)', () => {
       });
     });
 
+    it('should accept update with only imports field', () => {
+      const result = patchSystemSettingsSchema.parse({
+        imports: {
+          extractionStartYear: 2025,
+        },
+      });
+
+      expect(result).toEqual({
+        imports: {
+          extractionStartYear: 2025,
+        },
+      });
+    });
+
     it('should accept combination of partial fields', () => {
       const result = patchSystemSettingsSchema.parse({
         ui: {
@@ -233,6 +405,9 @@ describe('PatchSystemSettingsDto (PATCH)', () => {
         },
         features: {
           experimental: true,
+        },
+        imports: {
+          extractionStartYear: 2024,
         },
       });
 
@@ -242,6 +417,9 @@ describe('PatchSystemSettingsDto (PATCH)', () => {
         },
         features: {
           experimental: true,
+        },
+        imports: {
+          extractionStartYear: 2024,
         },
       });
     });

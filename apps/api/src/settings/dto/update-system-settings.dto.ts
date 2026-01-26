@@ -7,6 +7,9 @@ export const updateSystemSettingsSchema = z.object({
     allowUserThemeOverride: z.boolean(),
   }),
   features: z.record(z.string(), z.boolean()),
+  imports: z.object({
+    extractionStartYear: z.number().int().min(1900).max(2100),
+  }),
 });
 
 export class UpdateSystemSettingsDto extends createZodDto(
@@ -21,6 +24,11 @@ export const patchSystemSettingsSchema = z.object({
     })
     .optional(),
   features: z.record(z.string(), z.boolean()).optional(),
+  imports: z
+    .object({
+      extractionStartYear: z.number().int().min(1900).max(2100).optional(),
+    })
+    .optional(),
 });
 
 export class PatchSystemSettingsDto extends createZodDto(
