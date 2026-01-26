@@ -8,6 +8,7 @@ import { PlaywrightDownloadPhase, ZipExtractPhase, CleanupPhase } from './phases
 import { ImportProcessingService } from './processing';
 import { TexasRrcPdqHandler, TexasRrcPdqLoadPhase } from './handlers/texas-rrc-pdq';
 import { ImportCleanupTask } from './tasks';
+import { DuckDbService } from './services/duckdb.service';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { ImportCleanupTask } from './tasks';
     TexasRrcPdqHandler,
     TexasRrcPdqLoadPhase,
     ImportCleanupTask,
+    DuckDbService,
   ],
   exports: [
     ImportHandlerRegistry,
