@@ -26,8 +26,9 @@ export class DuckDbService implements OnModuleDestroy {
   }
 
   /**
-   * Load a DSV file into PostgreSQL using DuckDB for efficient out-of-core processing.
-   * This method handles files up to 12GB without loading them entirely into memory.
+   * Load a DSV file into PostgreSQL using DuckDB.
+   * This method TRUNCATES the target table before loading (full refresh).
+   * Files up to 12GB are handled without loading into memory.
    */
   async loadDsvToPostgres(options: DuckDbLoadOptions): Promise<bigint> {
     const { filePath, tableName, runId, minCycleYear, shouldFilterByCycleYear, onProgress } = options;
@@ -80,6 +81,11 @@ export class DuckDbService implements OnModuleDestroy {
       // Split schema and table name
       const [schema, table] = tableName.split('.');
 
+      // Truncate the table before loading (full refresh)
+      this.logger.log(`Truncating ${tableName} before load...`);
+      const truncateSql = `TRUNCATE TABLE pg.${schema}.${table};`;
+      await this.executeQuery(connection, truncateSql);
+
       // Build and execute the INSERT statement
       const insertSql = `
         INSERT INTO pg.${schema}.${table} (${insertColumns})
@@ -94,8 +100,7 @@ export class DuckDbService implements OnModuleDestroy {
           parallel=true,
           all_varchar=true
         )
-        ${whereClause}
-        ON CONFLICT DO NOTHING;
+        ${whereClause};
       `;
 
       this.logger.debug(`Executing DuckDB INSERT for ${fileName}`);
