@@ -27,10 +27,19 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
     try {
       this.emitProgress(emitter, job.id, 'load', 0, 'Creating ingestion run...');
 
-      // Get extraction start year from system settings
+      // Get import settings from system settings
       const systemSettings = await this.systemSettingsService.getSettings();
-      const minCycleYear = systemSettings?.imports?.extractionStartYear || 2023;
-      this.logger.log(`Using extraction start year: ${minCycleYear}`);
+      const importSettings = {
+        minCycleYear: systemSettings?.imports?.extractionStartYear || 2023,
+        chunkSizeBytes: systemSettings?.imports?.chunkSizeBytes || 524_288_000,
+        maxRetries: systemSettings?.imports?.maxRetries || 3,
+        retryWaitSeconds: systemSettings?.imports?.retryWaitSeconds || 5,
+      };
+
+      // Estimate rows per chunk: chunkSizeBytes / ~500 bytes per row
+      const chunkSizeRows = Math.max(10000, Math.floor(importSettings.chunkSizeBytes / 500));
+
+      this.logger.log(`Using import settings: minCycleYear=${importSettings.minCycleYear}, chunkSizeRows=${chunkSizeRows}, maxRetries=${importSettings.maxRetries}, retryWaitSeconds=${importSettings.retryWaitSeconds}`);
 
       // Create ingestion run record
       const runId = await this.createIngestionRun();
@@ -72,15 +81,18 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
           filePath,
           tableName,
           runId,
-          minCycleYear,
+          importSettings.minCycleYear,
           shouldFilterByCycleYear,
-          (loaded) => {
+          chunkSizeRows,
+          importSettings.maxRetries,
+          importSettings.retryWaitSeconds,
+          (loaded, total) => {
             // Emit file-level progress
             emitter.emit('import.file.progress', {
               jobId: job.id,
               file: fileName,
               loaded,
-              total: loaded, // DuckDB doesn't provide total upfront
+              total,
             });
           }
         );
@@ -135,7 +147,10 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
     runId: bigint,
     minCycleYear: number,
     shouldFilterByCycleYear: boolean,
-    onProgress?: (loaded: number) => void,
+    chunkSizeRows: number,
+    maxRetries: number,
+    retryWaitSeconds: number,
+    onProgress?: (loaded: number, total: number) => void,
   ): Promise<bigint> {
     // Use DuckDB for efficient out-of-core processing
     const rowsLoaded = await this.duckDbService.loadDsvToPostgres({
@@ -144,6 +159,9 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
       runId,
       minCycleYear,
       shouldFilterByCycleYear,
+      chunkSizeRows,
+      maxRetries,
+      retryWaitSeconds,
       onProgress,
     });
 
