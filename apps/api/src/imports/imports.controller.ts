@@ -155,7 +155,7 @@ export class ImportsController {
 
     // Create observables for each event type
     const progress$ = fromEvent(this.emitter, IMPORT_EVENTS.PROGRESS).pipe(
-      filter((event: ImportProgressEvent) => event.jobId === id),
+      filter((event: any): event is ImportProgressEvent => event.jobId === id),
       map((event): MessageEvent => ({
         type: 'progress',
         data: JSON.stringify(event),
@@ -187,7 +187,7 @@ export class ImportsController {
     );
 
     const complete$ = fromEvent(this.emitter, IMPORT_EVENTS.COMPLETE).pipe(
-      filter((event: ImportCompleteEvent) => event.jobId === id),
+      filter((event: any): event is ImportCompleteEvent => event.jobId === id),
       map((event): MessageEvent => ({
         type: 'complete',
         data: JSON.stringify(event),

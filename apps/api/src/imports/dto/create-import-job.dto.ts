@@ -8,7 +8,7 @@ export class CreateImportJobDto {
   })
   @IsString()
   @IsNotEmpty()
-  handlerType: string;
+  handlerType!: string;
 
   @ApiPropertyOptional({
     description: 'Handler-specific configuration (optional, uses defaults if not provided)',

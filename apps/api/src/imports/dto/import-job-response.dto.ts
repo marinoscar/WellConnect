@@ -3,13 +3,13 @@ import { ImportJobStatus } from '@prisma/client';
 
 export class ImportJobResponseDto {
   @ApiProperty()
-  id: string;
+  id!: string;
 
   @ApiProperty()
-  handlerType: string;
+  handlerType!: string;
 
   @ApiProperty({ enum: ImportJobStatus })
-  status: ImportJobStatus;
+  status!: ImportJobStatus;
 
   @ApiPropertyOptional()
   currentPhase?: string;
@@ -18,16 +18,16 @@ export class ImportJobResponseDto {
   currentFile?: string;
 
   @ApiProperty()
-  totalFiles: number;
+  totalFiles!: number;
 
   @ApiProperty()
-  processedFiles: number;
+  processedFiles!: number;
 
   @ApiProperty()
-  totalRows: string;  // BigInt as string
+  totalRows!: string;  // BigInt as string
 
   @ApiProperty()
-  processedRows: string;  // BigInt as string
+  processedRows!: string;  // BigInt as string
 
   @ApiPropertyOptional()
   config?: Record<string, unknown>;
@@ -45,13 +45,13 @@ export class ImportJobResponseDto {
   completedAt?: Date;
 
   @ApiProperty()
-  createdAt: Date;
+  createdAt!: Date;
 
   @ApiProperty()
-  updatedAt: Date;
+  updatedAt!: Date;
 
   @ApiProperty()
-  createdById: string;
+  createdById!: string;
 
   @ApiPropertyOptional()
   runId?: string;  // BigInt as string

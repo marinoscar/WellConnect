@@ -2,16 +2,16 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class ImportHandlerSummaryDto {
   @ApiProperty({ example: 'texas-rrc-pdq' })
-  type: string;
+  type!: string;
 
   @ApiProperty({ example: 'Texas RRC Production Data Query' })
-  name: string;
+  name!: string;
 
   @ApiProperty({ example: 'Oil & gas production data from Texas Railroad Commission' })
-  description: string;
+  description!: string;
 
   @ApiProperty()
-  enabled: boolean;
+  enabled!: boolean;
 }
 
 export class ImportHandlerDetailDto extends ImportHandlerSummaryDto {
@@ -22,10 +22,10 @@ export class ImportHandlerDetailDto extends ImportHandlerSummaryDto {
   defaultConfig?: Record<string, unknown>;
 
   @ApiProperty({ description: 'List of phase names in execution order', type: [String] })
-  phases: string[];
+  phases!: string[];
 }
 
 export class ListHandlersResponseDto {
   @ApiProperty({ type: [ImportHandlerSummaryDto] })
-  handlers: ImportHandlerSummaryDto[];
+  handlers!: ImportHandlerSummaryDto[];
 }

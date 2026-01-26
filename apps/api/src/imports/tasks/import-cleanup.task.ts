@@ -27,8 +27,8 @@ export class ImportCleanupTask {
       await this.cleanupStaleJobs();
       await this.cleanupOrphanedDirectories();
       this.logger.log('Import cleanup task completed');
-    } catch (error) {
-      this.logger.error(`Cleanup task failed: ${error.message}`, error.stack);
+    } catch (error: any) {
+      this.logger.error(`Cleanup task failed: ${error?.message || error}`, error?.stack);
     }
   }
 
@@ -111,8 +111,8 @@ export class ImportCleanupTask {
       try {
         fs.rmSync(workDir, { recursive: true, force: true });
         this.logger.log(`Cleaned up work directory for job ${jobId}`);
-      } catch (error) {
-        this.logger.error(`Failed to clean up directory ${workDir}: ${error.message}`);
+      } catch (error: any) {
+        this.logger.error(`Failed to clean up directory ${workDir}: ${error?.message || error}`);
       }
     }
   }

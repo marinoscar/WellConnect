@@ -59,6 +59,16 @@ export const mockPermissions = {
     name: 'allowlist:write',
     description: 'Modify allowlist',
   },
+  importsRead: {
+    id: randomUUID(),
+    name: 'imports:read',
+    description: 'Read import jobs',
+  },
+  importsWrite: {
+    id: randomUUID(),
+    name: 'imports:write',
+    description: 'Create and manage import jobs',
+  },
 };
 
 export const mockRoles = {
@@ -350,10 +360,14 @@ export const rolePermissionsMap = {
     mockPermissions.rbacManage,
     mockPermissions.allowlistRead,
     mockPermissions.allowlistWrite,
+    mockPermissions.importsRead,
+    mockPermissions.importsWrite,
   ],
   contributor: [
     mockPermissions.userSettingsRead,
     mockPermissions.userSettingsWrite,
+    mockPermissions.importsRead,
+    mockPermissions.importsWrite,
   ],
   viewer: [
     mockPermissions.userSettingsRead,

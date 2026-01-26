@@ -81,9 +81,9 @@ export class ImportsService {
       this.prisma.importJob.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        skip: (dto.page - 1) * dto.limit,
-        take: dto.limit,
-        include: { createdBy: { select: { id: true, email: true, name: true } } },
+        skip: ((dto.page || 1) - 1) * (dto.limit || 10),
+        take: dto.limit || 10,
+        include: { createdBy: { select: { id: true, email: true, displayName: true } } },
       }),
       this.prisma.importJob.count({ where }),
     ]);
@@ -97,7 +97,7 @@ export class ImportsService {
   async getJob(id: string): Promise<ImportJob> {
     const job = await this.prisma.importJob.findUnique({
       where: { id },
-      include: { createdBy: { select: { id: true, email: true, name: true } } },
+      include: { createdBy: { select: { id: true, email: true, displayName: true } } },
     });
     if (!job) {
       throw new NotFoundException(`Import job ${id} not found`);
@@ -194,6 +194,11 @@ export class ImportsService {
   toResponseDto(job: ImportJob): ImportJobResponseDto {
     return {
       ...job,
+      currentPhase: job.currentPhase ?? undefined,
+      currentFile: job.currentFile ?? undefined,
+      downloadPath: job.downloadPath ?? undefined,
+      startedAt: job.startedAt ?? undefined,
+      completedAt: job.completedAt ?? undefined,
       totalRows: job.totalRows.toString(),
       processedRows: job.processedRows.toString(),
       runId: job.runId?.toString(),
