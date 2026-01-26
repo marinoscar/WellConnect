@@ -5,6 +5,7 @@ import { ImportsService } from './imports.service';
 import { ImportsController } from './imports.controller';
 import { PlaywrightDownloadPhase, ZipExtractPhase, CleanupPhase } from './phases';
 import { ImportProcessingService } from './processing';
+import { TexasRrcPdqHandler, TexasRrcPdqLoadPhase } from './handlers/texas-rrc-pdq';
 
 @Module({
   imports: [PrismaModule],
@@ -16,6 +17,8 @@ import { ImportProcessingService } from './processing';
     PlaywrightDownloadPhase,
     ZipExtractPhase,
     CleanupPhase,
+    TexasRrcPdqHandler,
+    TexasRrcPdqLoadPhase,
   ],
   exports: [
     ImportHandlerRegistry,
