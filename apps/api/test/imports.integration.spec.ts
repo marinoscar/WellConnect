@@ -425,12 +425,12 @@ describe('Imports (Integration)', () => {
         .set(authHeader(admin.accessToken))
         .expect(200);
 
-      expect(response.body).toHaveProperty('id', 'job-1');
-      expect(response.body).toHaveProperty('handlerType', 'texas-rrc-pdq');
-      expect(response.body).toHaveProperty('status', 'completed');
-      expect(response.body.totalRows).toBe('100'); // BigInt converted to string
-      expect(response.body.processedRows).toBe('100');
-      expect(response.body.runId).toBe('1');
+      expect(response.body.data).toHaveProperty('id', 'job-1');
+      expect(response.body.data).toHaveProperty('handlerType', 'texas-rrc-pdq');
+      expect(response.body.data).toHaveProperty('status', 'completed');
+      expect(response.body.data.totalRows).toBe('100'); // BigInt converted to string
+      expect(response.body.data.processedRows).toBe('100');
+      expect(response.body.data.runId).toBe('1');
     });
 
     it('should return 404 for non-existent job', async () => {
@@ -519,8 +519,8 @@ describe('Imports (Integration)', () => {
         .set(authHeader(admin.accessToken))
         .expect(201);
 
-      expect(response.body).toHaveProperty('id', 'new-job');
-      expect(response.body).toHaveProperty('status', 'pending');
+      expect(response.body.data).toHaveProperty('id', 'new-job');
+      expect(response.body.data).toHaveProperty('status', 'pending');
     });
 
     it('should return 400 for non-retryable job status', async () => {

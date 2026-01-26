@@ -213,7 +213,7 @@ describe('Sidebar', () => {
       });
 
       const menuButtons = container.querySelectorAll('.MuiListItemButton-root');
-      expect(menuButtons).toHaveLength(4); // All menu items visible
+      expect(menuButtons).toHaveLength(5); // All menu items visible
     });
 
     it('should dynamically update menu items when isAdmin changes', () => {
@@ -361,7 +361,7 @@ describe('Sidebar', () => {
       });
 
       const buttons = container.querySelectorAll('.MuiListItemButton-root');
-      const userMgmtButton = buttons[2]; // User Management is third button
+      const userMgmtButton = buttons[3]; // User Management is fourth button
       await user.click(userMgmtButton);
 
       await waitFor(() => {
@@ -388,7 +388,7 @@ describe('Sidebar', () => {
       });
 
       const buttons = container.querySelectorAll('.MuiListItemButton-root');
-      const systemSettingsButton = buttons[3]; // System Settings is fourth button
+      const systemSettingsButton = buttons[4]; // System Settings is fifth button
       await user.click(systemSettingsButton);
 
       await waitFor(() => {
@@ -459,7 +459,7 @@ describe('Sidebar', () => {
       });
 
       const buttons = container.querySelectorAll('.MuiListItemButton-root');
-      const userMgmtButton = buttons[2]; // User Management
+      const userMgmtButton = buttons[3]; // User Management
       expect(userMgmtButton.classList.contains('Mui-selected')).toBe(true);
     });
   });
@@ -533,7 +533,7 @@ describe('Sidebar', () => {
 
       // Each menu item should have an icon
       const icons = container.querySelectorAll('.MuiListItemIcon-root');
-      expect(icons).toHaveLength(4); // Home, User Settings, User Management, System Settings
+      expect(icons).toHaveLength(5); // Home, User Settings, Data Imports, User Management, System Settings
     });
 
     it('should highlight icon for selected menu item', () => {
