@@ -40,7 +40,7 @@ const ALL_STATUSES: (ImportJobStatus | 'all')[] = [
 
 export default function ImportsPage() {
   const navigate = useNavigate();
-  const { jobs, total, page: currentPage, limit, isLoading, error, fetchJobs } = useImportJobs();
+  const { jobs, total, isLoading, error, fetchJobs } = useImportJobs();
   const { handlers, fetchHandlers } = useImportHandlers();
   const { retryJob } = useRetryImportJob();
   const { cancelJob } = useCancelImportJob();

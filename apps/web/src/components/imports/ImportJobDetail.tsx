@@ -9,7 +9,6 @@ import {
   Divider,
   List,
   ListItem,
-  ListItemText,
   CircularProgress,
 } from '@mui/material';
 import {
