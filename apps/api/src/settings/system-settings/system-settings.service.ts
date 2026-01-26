@@ -56,6 +56,7 @@ export class SystemSettingsService {
     return {
       ui: value.ui,
       features: value.features,
+      imports: value.imports || DEFAULT_SYSTEM_SETTINGS.imports,
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -100,6 +101,7 @@ export class SystemSettingsService {
     return {
       ui: value.ui,
       features: value.features,
+      imports: value.imports || DEFAULT_SYSTEM_SETTINGS.imports,
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -134,6 +136,10 @@ export class SystemSettingsService {
         ...current.features,
         ...(dto.features || {}),
       },
+      imports: {
+        extractionStartYear:
+          dto.imports?.extractionStartYear ?? current.imports.extractionStartYear,
+      },
     };
 
     // Validate merged result
@@ -166,6 +172,7 @@ export class SystemSettingsService {
     return {
       ui: value.ui,
       features: value.features,
+      imports: value.imports || DEFAULT_SYSTEM_SETTINGS.imports,
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,

@@ -1,11 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { SystemSettingsService } from '../../../settings/system-settings/system-settings.service';
 import * as fs from 'fs';
 import * as path from 'path';
 import { parse } from 'csv-parse';
 import { createHash } from 'crypto';
 import { ImportPhase, ImportPhaseContext, ImportPhaseResult } from '../import-phase.interface';
-import { DSV_TABLE_MAPPING, TexasRrcPdqConfig } from './texas-rrc-pdq.config';
+import { DSV_TABLE_MAPPING, TexasRrcPdqConfig, CYCLE_YEAR_FILTERED_TABLES } from './texas-rrc-pdq.config';
 
 @Injectable()
 export class TexasRrcPdqLoadPhase implements ImportPhase {
@@ -14,7 +15,10 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
 
   private readonly logger = new Logger(TexasRrcPdqLoadPhase.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly systemSettingsService: SystemSettingsService,
+  ) {}
 
   async execute(context: ImportPhaseContext, previousResult?: ImportPhaseResult): Promise<ImportPhaseResult> {
     const { job, emitter } = context;
@@ -23,6 +27,11 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
 
     try {
       this.emitProgress(emitter, job.id, 'load', 0, 'Creating ingestion run...');
+
+      // Get extraction start year from system settings
+      const systemSettings = await this.systemSettingsService.getSettings();
+      const minCycleYear = systemSettings?.imports?.extractionStartYear || 2023;
+      this.logger.log(`Using extraction start year: ${minCycleYear}`);
 
       // Create ingestion run record
       const runId = await this.createIngestionRun();
@@ -62,6 +71,7 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
           tableName,
           runId,
           config.batchSize,
+          minCycleYear,
           (loaded, total) => {
             // Emit file-level progress
             emitter.emit('import.file.progress', {
@@ -122,12 +132,18 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
     tableName: string,
     runId: bigint,
     batchSize: number,
+    minCycleYear: number,
     onProgress?: (loaded: number, total: number) => void,
   ): Promise<bigint> {
     const fileContent = fs.readFileSync(filePath, 'utf-8');
     const lines = fileContent.split('\n').filter(line => line.trim());
     const totalLines = lines.length - 1; // Exclude header
     let loadedRows = BigInt(0);
+
+    // Check if this file should be filtered by cycle_year
+    const fileName = path.basename(filePath);
+    const shouldFilterByCycleYear = CYCLE_YEAR_FILTERED_TABLES.has(fileName);
+    let skippedRows = 0;
 
     return new Promise((resolve, reject) => {
       const parser = parse(fileContent, {
@@ -141,6 +157,15 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
       const batch: Record<string, string>[] = [];
 
       parser.on('data', async (row: Record<string, string>) => {
+        // Filter by cycle_year if this is a filtered table
+        if (shouldFilterByCycleYear && minCycleYear) {
+          const cycleYear = parseInt(row['CYCLE_YEAR'] || '0', 10);
+          if (cycleYear < minCycleYear) {
+            skippedRows++;
+            return; // Skip this row
+          }
+        }
+
         batch.push(row);
 
         if (batch.length >= batchSize) {
@@ -170,6 +195,12 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
             return;
           }
         }
+
+        // Log skipped rows if any
+        if (skippedRows > 0) {
+          this.logger.log(`Skipped ${skippedRows} rows (cycle_year < ${minCycleYear}) from ${fileName}`);
+        }
+
         resolve(loadedRows);
       });
 

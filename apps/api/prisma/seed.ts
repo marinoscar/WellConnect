@@ -88,6 +88,9 @@ const DEFAULT_SYSTEM_SETTINGS = {
     allowUserThemeOverride: true,
   },
   features: {},
+  imports: {
+    extractionStartYear: 2023,
+  },
 };
 
 // =============================================================================

@@ -24,6 +24,9 @@ export interface SystemSettingsValue {
   features: {
     [key: string]: boolean;
   };
+  imports: {
+    extractionStartYear: number;
+  };
 }
 
 /**
@@ -44,4 +47,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingsValue = {
     allowUserThemeOverride: true,
   },
   features: {},
+  imports: {
+    extractionStartYear: 2023,
+  },
 };

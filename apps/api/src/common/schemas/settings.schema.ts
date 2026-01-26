@@ -27,6 +27,9 @@ export const systemSettingsSchema = z.object({
     allowUserThemeOverride: z.boolean(),
   }),
   features: z.record(z.string(), z.boolean()),
+  imports: z.object({
+    extractionStartYear: z.number().int().min(1900).max(2100).default(2023),
+  }).default({ extractionStartYear: 2023 }),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

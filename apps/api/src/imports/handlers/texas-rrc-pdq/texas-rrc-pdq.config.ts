@@ -8,6 +8,20 @@ export const TexasRrcPdqConfigSchema = z.object({
 
 export type TexasRrcPdqConfig = z.infer<typeof TexasRrcPdqConfigSchema>;
 
+/**
+ * Tables that should be filtered by cycle_year to reduce data volume.
+ * These are the largest tables with historical production data.
+ */
+export const CYCLE_YEAR_FILTERED_TABLES = new Set([
+  'OG_COUNTY_CYCLE_DATA_TABLE.dsv',
+  'OG_COUNTY_LEASE_CYCLE_DATA_TABLE.dsv',
+  'OG_DISTRICT_CYCLE_DATA_TABLE.dsv',
+  'OG_FIELD_CYCLE_DATA_TABLE.dsv',
+  'OG_LEASE_CYCLE_DATA_TABLE.dsv',
+  'OG_LEASE_CYCLE_DISP_DATA_TABLE.dsv',
+  'OG_OPERATOR_CYCLE_DATA_TABLE.dsv',
+]);
+
 // Mapping of DSV filenames to table names
 export const DSV_TABLE_MAPPING: Record<string, string> = {
   'GP_COUNTY_DATA_TABLE.dsv': 'pdq_raw.gp_county',
