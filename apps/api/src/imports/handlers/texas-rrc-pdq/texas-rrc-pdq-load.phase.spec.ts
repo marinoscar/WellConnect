@@ -145,10 +145,13 @@ describe('TexasRrcPdqLoadPhase', () => {
         emitter: mockEmitter,
       };
 
-      // Mock system settings to return extraction start year
+      // Mock system settings to return extraction start year and chunk settings
       systemSettingsService.getSettings.mockResolvedValue({
         imports: {
           extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
         },
       } as any);
 
@@ -156,8 +159,14 @@ describe('TexasRrcPdqLoadPhase', () => {
       (prisma.$queryRaw as jest.Mock).mockResolvedValue([{ run_id: BigInt(1) }]);
       (prisma.importJob.update as jest.Mock).mockResolvedValue({} as any);
 
-      // Mock DuckDB service to return row count
-      duckDbService.loadDsvToPostgres.mockResolvedValue(BigInt(100));
+      // Mock DuckDB service to return row count and call progress callback
+      duckDbService.loadDsvToPostgres.mockImplementation(async (options) => {
+        // Call the progress callback if provided
+        if (options.onProgress) {
+          options.onProgress(100, 100);  // loaded, total
+        }
+        return BigInt(100);
+      });
     });
 
     describe('filtered tables', () => {
@@ -179,6 +188,10 @@ describe('TexasRrcPdqLoadPhase', () => {
             runId: BigInt(1),
             minCycleYear: 2023,
             shouldFilterByCycleYear: true,
+            chunkSizeRows: expect.any(Number),
+            maxRetries: 3,
+            retryWaitSeconds: 5,
+            onProgress: expect.any(Function),
           })
         );
       });
@@ -260,6 +273,166 @@ describe('TexasRrcPdqLoadPhase', () => {
       });
     });
 
+    describe('chunk settings', () => {
+      it('should read chunkSizeBytes from system settings', async () => {
+        systemSettingsService.getSettings.mockResolvedValue({
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 1_048_576_000, // 1 GB
+            maxRetries: 3,
+            retryWaitSeconds: 5,
+          },
+        } as any);
+
+        const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
+        (path.basename as jest.Mock).mockReturnValue('GP_COUNTY_DATA_TABLE.dsv');
+
+        await phase.execute(mockContext, {
+          success: true,
+          message: 'Extracted',
+          data: { extractedFiles: [testFilePath] },
+        });
+
+        // chunkSizeBytes=1048576000 / 500 bytes per row = 2097152 rows
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            chunkSizeRows: 2097152,
+          })
+        );
+      });
+
+      it('should read maxRetries from system settings', async () => {
+        systemSettingsService.getSettings.mockResolvedValue({
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 5,
+            retryWaitSeconds: 5,
+          },
+        } as any);
+
+        const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
+        (path.basename as jest.Mock).mockReturnValue('GP_COUNTY_DATA_TABLE.dsv');
+
+        await phase.execute(mockContext, {
+          success: true,
+          message: 'Extracted',
+          data: { extractedFiles: [testFilePath] },
+        });
+
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            maxRetries: 5,
+          })
+        );
+      });
+
+      it('should read retryWaitSeconds from system settings', async () => {
+        systemSettingsService.getSettings.mockResolvedValue({
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 10,
+          },
+        } as any);
+
+        const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
+        (path.basename as jest.Mock).mockReturnValue('GP_COUNTY_DATA_TABLE.dsv');
+
+        await phase.execute(mockContext, {
+          success: true,
+          message: 'Extracted',
+          data: { extractedFiles: [testFilePath] },
+        });
+
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            retryWaitSeconds: 10,
+          })
+        );
+      });
+
+      it('should use default values when settings are missing', async () => {
+        systemSettingsService.getSettings.mockResolvedValue({} as any);
+
+        const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
+        (path.basename as jest.Mock).mockReturnValue('GP_COUNTY_DATA_TABLE.dsv');
+
+        await phase.execute(mockContext, {
+          success: true,
+          message: 'Extracted',
+          data: { extractedFiles: [testFilePath] },
+        });
+
+        // Default chunkSizeBytes=524288000 / 500 = 1048576 rows
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            chunkSizeRows: 1048576,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
+          })
+        );
+      });
+
+      it('should convert chunkSizeBytes to chunkSizeRows', async () => {
+        systemSettingsService.getSettings.mockResolvedValue({
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 50_000, // Small value to test minimum threshold
+            maxRetries: 3,
+            retryWaitSeconds: 5,
+          },
+        } as any);
+
+        const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
+        (path.basename as jest.Mock).mockReturnValue('GP_COUNTY_DATA_TABLE.dsv');
+
+        await phase.execute(mockContext, {
+          success: true,
+          message: 'Extracted',
+          data: { extractedFiles: [testFilePath] },
+        });
+
+        // 50000 / 500 = 100, but minimum is 10000
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            chunkSizeRows: 10000,
+          })
+        );
+      });
+
+      it('should pass chunk settings to DuckDB service', async () => {
+        systemSettingsService.getSettings.mockResolvedValue({
+          imports: {
+            extractionStartYear: 2024,
+            chunkSizeBytes: 262_144_000, // 250 MB
+            maxRetries: 2,
+            retryWaitSeconds: 3,
+          },
+        } as any);
+
+        const testFilePath = '/test/OG_LEASE_CYCLE_DATA_TABLE.dsv';
+        (path.basename as jest.Mock).mockReturnValue('OG_LEASE_CYCLE_DATA_TABLE.dsv');
+
+        await phase.execute(mockContext, {
+          success: true,
+          message: 'Extracted',
+          data: { extractedFiles: [testFilePath] },
+        });
+
+        // 262144000 / 500 = 524288 rows
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            chunkSizeRows: 524288,
+            maxRetries: 2,
+            retryWaitSeconds: 3,
+            onProgress: expect.any(Function),
+          })
+        );
+      });
+    });
+
     describe('non-filtered tables', () => {
       it('should pass shouldFilterByCycleYear=false for GP_COUNTY table', async () => {
         const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
@@ -320,7 +493,7 @@ describe('TexasRrcPdqLoadPhase', () => {
     });
 
     describe('progress tracking', () => {
-      it('should emit file progress during load', async () => {
+      it('should emit file progress with loaded and total', async () => {
         const testFilePath = '/test/OG_LEASE_CYCLE_DATA_TABLE.dsv';
         (path.basename as jest.Mock).mockReturnValue('OG_LEASE_CYCLE_DATA_TABLE.dsv');
 
@@ -330,9 +503,9 @@ describe('TexasRrcPdqLoadPhase', () => {
         // Mock the progress callback invocation
         duckDbService.loadDsvToPostgres.mockImplementation(async (options) => {
           if (options.onProgress) {
-            options.onProgress(250, 250); // Simulate progress callback
+            options.onProgress(1000, 5000); // Simulate progress callback with loaded and total
           }
-          return BigInt(250);
+          return BigInt(1000);
         });
 
         await phase.execute(mockContext, {
@@ -344,8 +517,42 @@ describe('TexasRrcPdqLoadPhase', () => {
         expect(progressSpy).toHaveBeenCalledWith({
           jobId: 'test-job-id',
           file: 'OG_LEASE_CYCLE_DATA_TABLE.dsv',
+          loaded: 1000,
+          total: 5000,
+        });
+      });
+
+      it('should pass correct callback signature to DuckDB service', async () => {
+        const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
+        (path.basename as jest.Mock).mockReturnValue('GP_COUNTY_DATA_TABLE.dsv');
+
+        let capturedCallback: ((loaded: number, total: number) => void) | undefined;
+
+        duckDbService.loadDsvToPostgres.mockImplementation(async (options) => {
+          capturedCallback = options.onProgress;
+          return BigInt(500);
+        });
+
+        await phase.execute(mockContext, {
+          success: true,
+          message: 'Extracted',
+          data: { extractedFiles: [testFilePath] },
+        });
+
+        expect(capturedCallback).toBeDefined();
+        expect(typeof capturedCallback).toBe('function');
+
+        // Test that the callback accepts two arguments
+        const progressSpy = jest.fn();
+        mockEmitter.on('import.file.progress', progressSpy);
+
+        capturedCallback!(250, 1000);
+
+        expect(progressSpy).toHaveBeenCalledWith({
+          jobId: 'test-job-id',
+          file: 'GP_COUNTY_DATA_TABLE.dsv',
           loaded: 250,
-          total: 250, // DuckDB doesn't know total upfront, so it mirrors loaded
+          total: 1000,
         });
       });
 
@@ -353,7 +560,12 @@ describe('TexasRrcPdqLoadPhase', () => {
         const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
         (path.basename as jest.Mock).mockReturnValue('GP_COUNTY_DATA_TABLE.dsv');
 
-        duckDbService.loadDsvToPostgres.mockResolvedValue(BigInt(500));
+        duckDbService.loadDsvToPostgres.mockImplementation(async (options) => {
+          if (options.onProgress) {
+            options.onProgress(500, 500);
+          }
+          return BigInt(500);
+        });
 
         await phase.execute(mockContext, {
           success: true,
@@ -382,8 +594,18 @@ describe('TexasRrcPdqLoadPhase', () => {
           .mockReturnValueOnce('OG_FIELD_DW_DATA_TABLE.dsv');
 
         duckDbService.loadDsvToPostgres
-          .mockResolvedValueOnce(BigInt(100))
-          .mockResolvedValueOnce(BigInt(200));
+          .mockImplementationOnce(async (options) => {
+            if (options.onProgress) {
+              options.onProgress(100, 100);
+            }
+            return BigInt(100);
+          })
+          .mockImplementationOnce(async (options) => {
+            if (options.onProgress) {
+              options.onProgress(200, 200);
+            }
+            return BigInt(200);
+          });
 
         await phase.execute(mockContext, {
           success: true,
