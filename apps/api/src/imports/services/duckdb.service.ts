@@ -172,14 +172,13 @@ export class DuckDbService implements OnModuleDestroy {
       this.db = await this.createDatabase();
     }
 
-    return new Promise((resolve, reject) => {
-      this.db!.connect((err, connection) => {
-        if (err) {
-          reject(new Error(`Failed to connect to DuckDB: ${err.message}`));
-        } else {
-          resolve(connection);
-        }
-      });
+    return new Promise<duckdb.Connection>((resolve, reject) => {
+      const connection = this.db!.connect();
+      if (!connection) {
+        reject(new Error('Failed to create DuckDB connection'));
+      } else {
+        resolve(connection);
+      }
     });
   }
 

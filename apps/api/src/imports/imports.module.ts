@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from '../prisma/prisma.module';
+import { SettingsModule } from '../settings/settings.module';
 import { ImportHandlerRegistry } from './handlers/import-handler.registry';
 import { ImportsService } from './imports.service';
 import { ImportsController } from './imports.controller';
@@ -13,6 +14,7 @@ import { DuckDbService } from './services/duckdb.service';
 @Module({
   imports: [
     PrismaModule,
+    SettingsModule,
     ScheduleModule.forRoot(),
   ],
   controllers: [ImportsController],

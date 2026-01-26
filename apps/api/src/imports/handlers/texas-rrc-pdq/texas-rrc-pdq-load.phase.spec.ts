@@ -2,18 +2,21 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { TexasRrcPdqLoadPhase } from './texas-rrc-pdq-load.phase';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { SystemSettingsService } from '../../../settings/system-settings/system-settings.service';
+import { DuckDbService } from '../../services/duckdb.service';
 import { CYCLE_YEAR_FILTERED_TABLES } from './texas-rrc-pdq.config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import * as fs from 'fs';
 import * as path from 'path';
 
-jest.mock('fs');
 jest.mock('path');
+jest.mock('duckdb', () => ({
+  Database: jest.fn(),
+}));
 
 describe('TexasRrcPdqLoadPhase', () => {
   let phase: TexasRrcPdqLoadPhase;
   let prisma: jest.Mocked<PrismaService>;
   let systemSettingsService: jest.Mocked<SystemSettingsService>;
+  let duckDbService: jest.Mocked<DuckDbService>;
 
   beforeEach(async () => {
     const mockPrisma = {
@@ -28,6 +31,10 @@ describe('TexasRrcPdqLoadPhase', () => {
       getSettings: jest.fn(),
     };
 
+    const mockDuckDbService = {
+      loadDsvToPostgres: jest.fn(),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TexasRrcPdqLoadPhase,
@@ -39,12 +46,17 @@ describe('TexasRrcPdqLoadPhase', () => {
           provide: SystemSettingsService,
           useValue: mockSystemSettings,
         },
+        {
+          provide: DuckDbService,
+          useValue: mockDuckDbService,
+        },
       ],
     }).compile();
 
     phase = module.get<TexasRrcPdqLoadPhase>(TexasRrcPdqLoadPhase);
     prisma = module.get(PrismaService) as jest.Mocked<PrismaService>;
     systemSettingsService = module.get(SystemSettingsService) as jest.Mocked<SystemSettingsService>;
+    duckDbService = module.get(DuckDbService) as jest.Mocked<DuckDbService>;
   });
 
   describe('CYCLE_YEAR_FILTERED_TABLES', () => {
@@ -111,7 +123,7 @@ describe('TexasRrcPdqLoadPhase', () => {
     });
   });
 
-  describe('cycle year filtering logic', () => {
+  describe('DuckDB integration', () => {
     let mockEmitter: EventEmitter2;
     let mockContext: any;
 
@@ -143,18 +155,14 @@ describe('TexasRrcPdqLoadPhase', () => {
       // Mock ingestion run creation
       (prisma.$queryRaw as jest.Mock).mockResolvedValue([{ run_id: BigInt(1) }]);
       (prisma.importJob.update as jest.Mock).mockResolvedValue({} as any);
-      (prisma.$executeRawUnsafe as jest.Mock).mockResolvedValue(0);
+
+      // Mock DuckDB service to return row count
+      duckDbService.loadDsvToPostgres.mockResolvedValue(BigInt(100));
     });
 
     describe('filtered tables', () => {
-      it('should skip rows with cycle_year before minCycleYear', async () => {
+      it('should pass shouldFilterByCycleYear=true for cycle tables', async () => {
         const testFilePath = '/test/OG_LEASE_CYCLE_DATA_TABLE.dsv';
-        const csvContent = `CYCLE_YEAR}OPERATOR_NO}DISTRICT_NO
-2020}123456}01
-2023}789012}02
-2024}345678}03`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
         (path.basename as jest.Mock).mockReturnValue('OG_LEASE_CYCLE_DATA_TABLE.dsv');
 
         await phase.execute(mockContext, {
@@ -163,48 +171,58 @@ describe('TexasRrcPdqLoadPhase', () => {
           data: { extractedFiles: [testFilePath] },
         });
 
-        // Should only insert 2 rows (2023 and 2024), not the 2020 row
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        // Count the number of value placeholders (rows)
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(2); // Only 2 rows should be inserted
+        // Verify DuckDB service was called with shouldFilterByCycleYear=true
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            filePath: testFilePath,
+            tableName: 'pdq_raw.og_lease_cycle',
+            runId: BigInt(1),
+            minCycleYear: 2023,
+            shouldFilterByCycleYear: true,
+          })
+        );
       });
 
-      it('should include rows with cycle_year equal to minCycleYear', async () => {
-        const testFilePath = '/test/OG_COUNTY_CYCLE_DATA_TABLE.dsv';
-        const csvContent = `CYCLE_YEAR}COUNTY_NO}DISTRICT_NO
-2023}001}01
-2024}002}02`;
+      it('should pass shouldFilterByCycleYear=true for all 7 cycle tables', async () => {
+        const cycleFiles = [
+          { path: '/test/OG_COUNTY_CYCLE_DATA_TABLE.dsv', name: 'OG_COUNTY_CYCLE_DATA_TABLE.dsv', table: 'pdq_raw.og_county_cycle' },
+          { path: '/test/OG_COUNTY_LEASE_CYCLE_DATA_TABLE.dsv', name: 'OG_COUNTY_LEASE_CYCLE_DATA_TABLE.dsv', table: 'pdq_raw.og_county_lease_cycle' },
+          { path: '/test/OG_DISTRICT_CYCLE_DATA_TABLE.dsv', name: 'OG_DISTRICT_CYCLE_DATA_TABLE.dsv', table: 'pdq_raw.og_district_cycle' },
+          { path: '/test/OG_FIELD_CYCLE_DATA_TABLE.dsv', name: 'OG_FIELD_CYCLE_DATA_TABLE.dsv', table: 'pdq_raw.og_field_cycle' },
+          { path: '/test/OG_LEASE_CYCLE_DATA_TABLE.dsv', name: 'OG_LEASE_CYCLE_DATA_TABLE.dsv', table: 'pdq_raw.og_lease_cycle' },
+          { path: '/test/OG_LEASE_CYCLE_DISP_DATA_TABLE.dsv', name: 'OG_LEASE_CYCLE_DISP_DATA_TABLE.dsv', table: 'pdq_raw.og_lease_cycle_disp' },
+          { path: '/test/OG_OPERATOR_CYCLE_DATA_TABLE.dsv', name: 'OG_OPERATOR_CYCLE_DATA_TABLE.dsv', table: 'pdq_raw.og_operator_cycle' },
+        ];
 
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
-        (path.basename as jest.Mock).mockReturnValue('OG_COUNTY_CYCLE_DATA_TABLE.dsv');
+        for (const file of cycleFiles) {
+          jest.clearAllMocks();
+          (path.basename as jest.Mock).mockReturnValue(file.name);
 
-        await phase.execute(mockContext, {
-          success: true,
-          message: 'Extracted',
-          data: { extractedFiles: [testFilePath] },
-        });
+          await phase.execute(mockContext, {
+            success: true,
+            message: 'Extracted',
+            data: { extractedFiles: [file.path] },
+          });
 
-        // Should insert both rows (2023 and 2024)
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(2);
+          expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+            expect.objectContaining({
+              filePath: file.path,
+              tableName: file.table,
+              shouldFilterByCycleYear: true,
+              minCycleYear: 2023,
+            })
+          );
+        }
       });
 
-      it('should include rows with cycle_year greater than minCycleYear', async () => {
+      it('should pass minCycleYear from system settings', async () => {
+        systemSettingsService.getSettings.mockResolvedValue({
+          imports: {
+            extractionStartYear: 2024,
+          },
+        } as any);
+
         const testFilePath = '/test/OG_DISTRICT_CYCLE_DATA_TABLE.dsv';
-        const csvContent = `CYCLE_YEAR}DISTRICT_NO}FIELD_NO
-2024}01}0001
-2025}02}0002
-2026}03}0003`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
         (path.basename as jest.Mock).mockReturnValue('OG_DISTRICT_CYCLE_DATA_TABLE.dsv');
 
         await phase.execute(mockContext, {
@@ -213,22 +231,18 @@ describe('TexasRrcPdqLoadPhase', () => {
           data: { extractedFiles: [testFilePath] },
         });
 
-        // Should insert all 3 rows (all >= 2023)
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(3);
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            minCycleYear: 2024,
+            shouldFilterByCycleYear: true,
+          })
+        );
       });
 
-      it('should handle missing CYCLE_YEAR column gracefully', async () => {
-        const testFilePath = '/test/OG_FIELD_CYCLE_DATA_TABLE.dsv';
-        const csvContent = `FIELD_NO}DISTRICT_NO
-0001}01
-0002}02`;
+      it('should use default minCycleYear (2023) when system settings are missing', async () => {
+        systemSettingsService.getSettings.mockResolvedValue({} as any);
 
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
+        const testFilePath = '/test/OG_FIELD_CYCLE_DATA_TABLE.dsv';
         (path.basename as jest.Mock).mockReturnValue('OG_FIELD_CYCLE_DATA_TABLE.dsv');
 
         await phase.execute(mockContext, {
@@ -237,73 +251,18 @@ describe('TexasRrcPdqLoadPhase', () => {
           data: { extractedFiles: [testFilePath] },
         });
 
-        // When CYCLE_YEAR column is missing, row['CYCLE_YEAR'] returns undefined,
-        // which gets coerced to '0' by the || operator, then parseInt('0') = 0,
-        // which is < 2023, so rows are filtered out
-        // Since all rows are filtered, no insert should happen
-        expect(prisma.$executeRawUnsafe).not.toHaveBeenCalled();
-      });
-
-      it('should handle empty CYCLE_YEAR values', async () => {
-        const testFilePath = '/test/OG_OPERATOR_CYCLE_DATA_TABLE.dsv';
-        const csvContent = `CYCLE_YEAR}OPERATOR_NO}DISTRICT_NO
-}123456}01
-2024}789012}02`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
-        (path.basename as jest.Mock).mockReturnValue('OG_OPERATOR_CYCLE_DATA_TABLE.dsv');
-
-        await phase.execute(mockContext, {
-          success: true,
-          message: 'Extracted',
-          data: { extractedFiles: [testFilePath] },
-        });
-
-        // Empty cycle_year gets coerced to '0' by || operator,
-        // parseInt('0') = 0 which is < 2023, so first row is filtered out
-        // Only the 2024 row should be inserted
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(1);
-      });
-
-      it('should handle null CYCLE_YEAR values', async () => {
-        const testFilePath = '/test/OG_LEASE_CYCLE_DISP_DATA_TABLE.dsv';
-        const csvContent = `CYCLE_YEAR}LEASE_NO}DISTRICT_NO
-null}12345}01
-2025}67890}02`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
-        (path.basename as jest.Mock).mockReturnValue('OG_LEASE_CYCLE_DISP_DATA_TABLE.dsv');
-
-        await phase.execute(mockContext, {
-          success: true,
-          message: 'Extracted',
-          data: { extractedFiles: [testFilePath] },
-        });
-
-        // Should include both rows (null converts to NaN, which fails < check)
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(2);
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            minCycleYear: 2023,
+            shouldFilterByCycleYear: true,
+          })
+        );
       });
     });
 
     describe('non-filtered tables', () => {
-      it('should include all rows for GP_COUNTY table regardless of cycle_year', async () => {
+      it('should pass shouldFilterByCycleYear=false for GP_COUNTY table', async () => {
         const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
-        const csvContent = `COUNTY_NO}COUNTY_NAME
-001}Anderson
-002}Andrews
-003}Angelina`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
         (path.basename as jest.Mock).mockReturnValue('GP_COUNTY_DATA_TABLE.dsv');
 
         await phase.execute(mockContext, {
@@ -312,22 +271,18 @@ null}12345}01
           data: { extractedFiles: [testFilePath] },
         });
 
-        // Should insert all 3 rows (no filtering for non-cycle tables)
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(3);
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            filePath: testFilePath,
+            tableName: 'pdq_raw.gp_county',
+            shouldFilterByCycleYear: false,
+            minCycleYear: 2023,
+          })
+        );
       });
 
-      it('should include all rows for OG_FIELD_DW table regardless of year values', async () => {
+      it('should pass shouldFilterByCycleYear=false for OG_FIELD_DW table', async () => {
         const testFilePath = '/test/OG_FIELD_DW_DATA_TABLE.dsv';
-        const csvContent = `FIELD_NO}FIELD_NAME}DISCOVERY_DATE
-0001}ABERNATHY NE}1950-01-01
-0002}ABILENE NW}2025-06-15`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
         (path.basename as jest.Mock).mockReturnValue('OG_FIELD_DW_DATA_TABLE.dsv');
 
         await phase.execute(mockContext, {
@@ -336,22 +291,17 @@ null}12345}01
           data: { extractedFiles: [testFilePath] },
         });
 
-        // Should insert both rows (no cycle_year filtering)
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(2);
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            filePath: testFilePath,
+            tableName: 'pdq_raw.og_field_dw',
+            shouldFilterByCycleYear: false,
+          })
+        );
       });
 
-      it('should include all rows for OG_OPERATOR_DW table', async () => {
+      it('should pass shouldFilterByCycleYear=false for OG_OPERATOR_DW table', async () => {
         const testFilePath = '/test/OG_OPERATOR_DW_DATA_TABLE.dsv';
-        const csvContent = `OPERATOR_NO}OPERATOR_NAME
-123456}ABC ENERGY INC
-789012}XYZ OIL CORP`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
         (path.basename as jest.Mock).mockReturnValue('OG_OPERATOR_DW_DATA_TABLE.dsv');
 
         await phase.execute(mockContext, {
@@ -360,122 +310,114 @@ null}12345}01
           data: { extractedFiles: [testFilePath] },
         });
 
-        // Should insert both rows
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(2);
+        expect(duckDbService.loadDsvToPostgres).toHaveBeenCalledWith(
+          expect.objectContaining({
+            tableName: 'pdq_raw.og_operator_dw',
+            shouldFilterByCycleYear: false,
+          })
+        );
       });
     });
 
-    describe('edge cases', () => {
-      it('should handle very old cycle_year values', async () => {
-        const testFilePath = '/test/OG_COUNTY_LEASE_CYCLE_DATA_TABLE.dsv';
-        const csvContent = `CYCLE_YEAR}COUNTY_NO}LEASE_NO
-1900}001}12345
-2023}002}67890`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
-        (path.basename as jest.Mock).mockReturnValue('OG_COUNTY_LEASE_CYCLE_DATA_TABLE.dsv');
-
-        await phase.execute(mockContext, {
-          success: true,
-          message: 'Extracted',
-          data: { extractedFiles: [testFilePath] },
-        });
-
-        // Should only insert the 2023 row
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(1);
-      });
-
-      it('should handle future cycle_year values', async () => {
+    describe('progress tracking', () => {
+      it('should emit file progress during load', async () => {
         const testFilePath = '/test/OG_LEASE_CYCLE_DATA_TABLE.dsv';
-        const csvContent = `CYCLE_YEAR}LEASE_NO}DISTRICT_NO
-2030}12345}01
-2050}67890}02`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
         (path.basename as jest.Mock).mockReturnValue('OG_LEASE_CYCLE_DATA_TABLE.dsv');
 
+        const progressSpy = jest.fn();
+        mockEmitter.on('import.file.progress', progressSpy);
+
+        // Mock the progress callback invocation
+        duckDbService.loadDsvToPostgres.mockImplementation(async (options) => {
+          if (options.onProgress) {
+            options.onProgress(250); // Simulate progress callback
+          }
+          return BigInt(250);
+        });
+
         await phase.execute(mockContext, {
           success: true,
           message: 'Extracted',
           data: { extractedFiles: [testFilePath] },
         });
 
-        // Should insert both future rows (>= 2023)
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(2);
+        expect(progressSpy).toHaveBeenCalledWith({
+          jobId: 'test-job-id',
+          file: 'OG_LEASE_CYCLE_DATA_TABLE.dsv',
+          loaded: 250,
+          total: 250, // DuckDB doesn't know total upfront, so it mirrors loaded
+        });
       });
 
-      it('should respect custom minCycleYear from system settings', async () => {
-        // Override system settings to use 2024 as min year
-        systemSettingsService.getSettings.mockResolvedValue({
-          imports: {
-            extractionStartYear: 2024,
+      it('should update job with processed rows count', async () => {
+        const testFilePath = '/test/GP_COUNTY_DATA_TABLE.dsv';
+        (path.basename as jest.Mock).mockReturnValue('GP_COUNTY_DATA_TABLE.dsv');
+
+        duckDbService.loadDsvToPostgres.mockResolvedValue(BigInt(500));
+
+        await phase.execute(mockContext, {
+          success: true,
+          message: 'Extracted',
+          data: { extractedFiles: [testFilePath] },
+        });
+
+        // Check the second update call (after processing the file)
+        expect(prisma.importJob.update).toHaveBeenCalledWith({
+          where: { id: 'test-job-id' },
+          data: {
+            processedFiles: 1,
+            processedRows: BigInt(500),
           },
-        } as any);
-
-        const testFilePath = '/test/OG_DISTRICT_CYCLE_DATA_TABLE.dsv';
-        const csvContent = `CYCLE_YEAR}DISTRICT_NO}FIELD_NO
-2023}01}0001
-2024}02}0002
-2025}03}0003`;
-
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
-        (path.basename as jest.Mock).mockReturnValue('OG_DISTRICT_CYCLE_DATA_TABLE.dsv');
-
-        await phase.execute(mockContext, {
-          success: true,
-          message: 'Extracted',
-          data: { extractedFiles: [testFilePath] },
         });
-
-        // Should only insert 2024 and 2025 rows (not 2023)
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
-
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(2);
       });
 
-      it('should use default minCycleYear when system settings are missing', async () => {
-        // Mock system settings to return undefined imports config
-        systemSettingsService.getSettings.mockResolvedValue({} as any);
+      it('should accumulate rows from multiple files', async () => {
+        const files = [
+          '/test/GP_COUNTY_DATA_TABLE.dsv',
+          '/test/OG_FIELD_DW_DATA_TABLE.dsv',
+        ];
 
-        const testFilePath = '/test/OG_FIELD_CYCLE_DATA_TABLE.dsv';
-        const csvContent = `CYCLE_YEAR}FIELD_NO}DISTRICT_NO
-2022}0001}01
-2023}0002}02`;
+        (path.basename as jest.Mock)
+          .mockReturnValueOnce('GP_COUNTY_DATA_TABLE.dsv')
+          .mockReturnValueOnce('OG_FIELD_DW_DATA_TABLE.dsv');
 
-        (fs.readFileSync as jest.Mock).mockReturnValue(csvContent);
-        (path.basename as jest.Mock).mockReturnValue('OG_FIELD_CYCLE_DATA_TABLE.dsv');
+        duckDbService.loadDsvToPostgres
+          .mockResolvedValueOnce(BigInt(100))
+          .mockResolvedValueOnce(BigInt(200));
 
         await phase.execute(mockContext, {
           success: true,
           message: 'Extracted',
-          data: { extractedFiles: [testFilePath] },
+          data: { extractedFiles: files },
         });
 
-        // Should use default 2023, so only second row is inserted
-        expect(prisma.$executeRawUnsafe).toHaveBeenCalledTimes(1);
-        const insertCall = (prisma.$executeRawUnsafe as jest.Mock).mock.calls[0];
-        const insertSql = insertCall[0] as string;
+        // Check final update
+        expect(prisma.importJob.update).toHaveBeenCalledWith({
+          where: { id: 'test-job-id' },
+          data: {
+            processedFiles: 2,
+            processedRows: BigInt(300),
+          },
+        });
+      });
+    });
 
-        const valueGroups = insertSql.match(/\((\$\d+,?\s*)+\)/g);
-        expect(valueGroups).toHaveLength(1);
+    describe('error handling', () => {
+      it('should propagate errors from DuckDB service', async () => {
+        const testFilePath = '/test/OG_LEASE_CYCLE_DATA_TABLE.dsv';
+        (path.basename as jest.Mock).mockReturnValue('OG_LEASE_CYCLE_DATA_TABLE.dsv');
+
+        duckDbService.loadDsvToPostgres.mockRejectedValue(
+          new Error('DuckDB connection failed')
+        );
+
+        await expect(
+          phase.execute(mockContext, {
+            success: true,
+            message: 'Extracted',
+            data: { extractedFiles: [testFilePath] },
+          })
+        ).rejects.toThrow('DuckDB connection failed');
       });
     });
   });
