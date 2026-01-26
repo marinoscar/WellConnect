@@ -13,6 +13,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         features: {},
         imports: {
           extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
         },
       });
 
@@ -27,6 +30,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         features: {},
         imports: {
           extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
         },
       });
 
@@ -40,6 +46,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           features: {},
           imports: {
             extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
           },
         }),
       ).toThrow();
@@ -54,6 +63,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           features: {},
           imports: {
             extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
           },
         }),
       ).toThrow();
@@ -65,6 +77,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           features: {},
           imports: {
             extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
           },
         }),
       ).toThrow();
@@ -80,6 +95,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         features: {},
         imports: {
           extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
         },
       });
 
@@ -97,6 +115,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         },
         imports: {
           extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
         },
       });
 
@@ -117,6 +138,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           },
           imports: {
             extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
           },
         }),
       ).toThrow();
@@ -130,6 +154,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           },
           imports: {
             extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
           },
         }),
       ).toThrow();
@@ -145,6 +172,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         features: {},
         imports: {
           extractionStartYear: 2024,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
         },
       });
 
@@ -160,6 +190,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           features: {},
           imports: {
             extractionStartYear: 2023.5,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
           },
         }),
       ).toThrow();
@@ -174,6 +207,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           features: {},
           imports: {
             extractionStartYear: 1899,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
           },
         }),
       ).toThrow();
@@ -188,6 +224,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
           features: {},
           imports: {
             extractionStartYear: 2101,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
           },
         }),
       ).toThrow();
@@ -205,6 +244,320 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
     });
   });
 
+  describe('imports chunk and retry settings', () => {
+    describe('chunkSizeBytes', () => {
+      it('should accept valid chunkSizeBytes value', () => {
+        const result = updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
+          },
+        });
+
+        expect(result.imports.chunkSizeBytes).toBe(524_288_000);
+      });
+
+      it('should accept minimum chunkSizeBytes (1MB)', () => {
+        const result = updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 1_048_576,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
+          },
+        });
+
+        expect(result.imports.chunkSizeBytes).toBe(1_048_576);
+      });
+
+      it('should accept maximum chunkSizeBytes (10GB)', () => {
+        const result = updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 10_737_418_240,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
+          },
+        });
+
+        expect(result.imports.chunkSizeBytes).toBe(10_737_418_240);
+      });
+
+      it('should reject chunkSizeBytes below minimum', () => {
+        expect(() =>
+          updateSystemSettingsSchema.parse({
+            ui: {
+              allowUserThemeOverride: true,
+            },
+            features: {},
+            imports: {
+              extractionStartYear: 2023,
+              chunkSizeBytes: 1_048_575,
+              maxRetries: 3,
+              retryWaitSeconds: 5,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject chunkSizeBytes above maximum', () => {
+        expect(() =>
+          updateSystemSettingsSchema.parse({
+            ui: {
+              allowUserThemeOverride: true,
+            },
+            features: {},
+            imports: {
+              extractionStartYear: 2023,
+              chunkSizeBytes: 10_737_418_241,
+              maxRetries: 3,
+              retryWaitSeconds: 5,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject non-integer chunkSizeBytes', () => {
+        expect(() =>
+          updateSystemSettingsSchema.parse({
+            ui: {
+              allowUserThemeOverride: true,
+            },
+            features: {},
+            imports: {
+              extractionStartYear: 2023,
+              chunkSizeBytes: 524_288_000.5,
+              maxRetries: 3,
+              retryWaitSeconds: 5,
+            },
+          }),
+        ).toThrow();
+      });
+    });
+
+    describe('maxRetries', () => {
+      it('should accept valid maxRetries value', () => {
+        const result = updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
+          },
+        });
+
+        expect(result.imports.maxRetries).toBe(3);
+      });
+
+      it('should accept minimum maxRetries (0)', () => {
+        const result = updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 0,
+            retryWaitSeconds: 5,
+          },
+        });
+
+        expect(result.imports.maxRetries).toBe(0);
+      });
+
+      it('should accept maximum maxRetries (10)', () => {
+        const result = updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 10,
+            retryWaitSeconds: 5,
+          },
+        });
+
+        expect(result.imports.maxRetries).toBe(10);
+      });
+
+      it('should reject maxRetries below minimum', () => {
+        expect(() =>
+          updateSystemSettingsSchema.parse({
+            ui: {
+              allowUserThemeOverride: true,
+            },
+            features: {},
+            imports: {
+              extractionStartYear: 2023,
+              chunkSizeBytes: 524_288_000,
+              maxRetries: -1,
+              retryWaitSeconds: 5,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject maxRetries above maximum', () => {
+        expect(() =>
+          updateSystemSettingsSchema.parse({
+            ui: {
+              allowUserThemeOverride: true,
+            },
+            features: {},
+            imports: {
+              extractionStartYear: 2023,
+              chunkSizeBytes: 524_288_000,
+              maxRetries: 11,
+              retryWaitSeconds: 5,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject non-integer maxRetries', () => {
+        expect(() =>
+          updateSystemSettingsSchema.parse({
+            ui: {
+              allowUserThemeOverride: true,
+            },
+            features: {},
+            imports: {
+              extractionStartYear: 2023,
+              chunkSizeBytes: 524_288_000,
+              maxRetries: 3.5,
+              retryWaitSeconds: 5,
+            },
+          }),
+        ).toThrow();
+      });
+    });
+
+    describe('retryWaitSeconds', () => {
+      it('should accept valid retryWaitSeconds value', () => {
+        const result = updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 5,
+          },
+        });
+
+        expect(result.imports.retryWaitSeconds).toBe(5);
+      });
+
+      it('should accept minimum retryWaitSeconds (1)', () => {
+        const result = updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 1,
+          },
+        });
+
+        expect(result.imports.retryWaitSeconds).toBe(1);
+      });
+
+      it('should accept maximum retryWaitSeconds (300)', () => {
+        const result = updateSystemSettingsSchema.parse({
+          ui: {
+            allowUserThemeOverride: true,
+          },
+          features: {},
+          imports: {
+            extractionStartYear: 2023,
+            chunkSizeBytes: 524_288_000,
+            maxRetries: 3,
+            retryWaitSeconds: 300,
+          },
+        });
+
+        expect(result.imports.retryWaitSeconds).toBe(300);
+      });
+
+      it('should reject retryWaitSeconds below minimum', () => {
+        expect(() =>
+          updateSystemSettingsSchema.parse({
+            ui: {
+              allowUserThemeOverride: true,
+            },
+            features: {},
+            imports: {
+              extractionStartYear: 2023,
+              chunkSizeBytes: 524_288_000,
+              maxRetries: 3,
+              retryWaitSeconds: 0,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject retryWaitSeconds above maximum', () => {
+        expect(() =>
+          updateSystemSettingsSchema.parse({
+            ui: {
+              allowUserThemeOverride: true,
+            },
+            features: {},
+            imports: {
+              extractionStartYear: 2023,
+              chunkSizeBytes: 524_288_000,
+              maxRetries: 3,
+              retryWaitSeconds: 301,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject non-integer retryWaitSeconds', () => {
+        expect(() =>
+          updateSystemSettingsSchema.parse({
+            ui: {
+              allowUserThemeOverride: true,
+            },
+            features: {},
+            imports: {
+              extractionStartYear: 2023,
+              chunkSizeBytes: 524_288_000,
+              maxRetries: 3,
+              retryWaitSeconds: 5.5,
+            },
+          }),
+        ).toThrow();
+      });
+    });
+  });
+
   describe('complete settings object', () => {
     it('should accept valid complete settings', () => {
       const result = updateSystemSettingsSchema.parse({
@@ -217,6 +570,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         },
         imports: {
           extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
         },
       });
 
@@ -230,6 +586,9 @@ describe('UpdateSystemSettingsDto (PUT)', () => {
         },
         imports: {
           extractionStartYear: 2023,
+          chunkSizeBytes: 524_288_000,
+          maxRetries: 3,
+          retryWaitSeconds: 5,
         },
       });
     });
@@ -346,6 +705,248 @@ describe('PatchSystemSettingsDto (PATCH)', () => {
           },
         }),
       ).toThrow();
+    });
+  });
+
+  describe('imports chunk and retry settings (PATCH)', () => {
+    describe('chunkSizeBytes', () => {
+      it('should accept valid chunkSizeBytes value', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            chunkSizeBytes: 524_288_000,
+          },
+        });
+
+        expect(result.imports?.chunkSizeBytes).toBe(524_288_000);
+      });
+
+      it('should accept minimum chunkSizeBytes (1MB)', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            chunkSizeBytes: 1_048_576,
+          },
+        });
+
+        expect(result.imports?.chunkSizeBytes).toBe(1_048_576);
+      });
+
+      it('should accept maximum chunkSizeBytes (10GB)', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            chunkSizeBytes: 10_737_418_240,
+          },
+        });
+
+        expect(result.imports?.chunkSizeBytes).toBe(10_737_418_240);
+      });
+
+      it('should reject chunkSizeBytes below minimum', () => {
+        expect(() =>
+          patchSystemSettingsSchema.parse({
+            imports: {
+              chunkSizeBytes: 1_048_575,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject chunkSizeBytes above maximum', () => {
+        expect(() =>
+          patchSystemSettingsSchema.parse({
+            imports: {
+              chunkSizeBytes: 10_737_418_241,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject non-integer chunkSizeBytes', () => {
+        expect(() =>
+          patchSystemSettingsSchema.parse({
+            imports: {
+              chunkSizeBytes: 524_288_000.5,
+            },
+          }),
+        ).toThrow();
+      });
+    });
+
+    describe('maxRetries', () => {
+      it('should accept valid maxRetries value', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            maxRetries: 3,
+          },
+        });
+
+        expect(result.imports?.maxRetries).toBe(3);
+      });
+
+      it('should accept minimum maxRetries (0)', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            maxRetries: 0,
+          },
+        });
+
+        expect(result.imports?.maxRetries).toBe(0);
+      });
+
+      it('should accept maximum maxRetries (10)', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            maxRetries: 10,
+          },
+        });
+
+        expect(result.imports?.maxRetries).toBe(10);
+      });
+
+      it('should reject maxRetries below minimum', () => {
+        expect(() =>
+          patchSystemSettingsSchema.parse({
+            imports: {
+              maxRetries: -1,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject maxRetries above maximum', () => {
+        expect(() =>
+          patchSystemSettingsSchema.parse({
+            imports: {
+              maxRetries: 11,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject non-integer maxRetries', () => {
+        expect(() =>
+          patchSystemSettingsSchema.parse({
+            imports: {
+              maxRetries: 3.5,
+            },
+          }),
+        ).toThrow();
+      });
+    });
+
+    describe('retryWaitSeconds', () => {
+      it('should accept valid retryWaitSeconds value', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            retryWaitSeconds: 5,
+          },
+        });
+
+        expect(result.imports?.retryWaitSeconds).toBe(5);
+      });
+
+      it('should accept minimum retryWaitSeconds (1)', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            retryWaitSeconds: 1,
+          },
+        });
+
+        expect(result.imports?.retryWaitSeconds).toBe(1);
+      });
+
+      it('should accept maximum retryWaitSeconds (300)', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            retryWaitSeconds: 300,
+          },
+        });
+
+        expect(result.imports?.retryWaitSeconds).toBe(300);
+      });
+
+      it('should reject retryWaitSeconds below minimum', () => {
+        expect(() =>
+          patchSystemSettingsSchema.parse({
+            imports: {
+              retryWaitSeconds: 0,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject retryWaitSeconds above maximum', () => {
+        expect(() =>
+          patchSystemSettingsSchema.parse({
+            imports: {
+              retryWaitSeconds: 301,
+            },
+          }),
+        ).toThrow();
+      });
+
+      it('should reject non-integer retryWaitSeconds', () => {
+        expect(() =>
+          patchSystemSettingsSchema.parse({
+            imports: {
+              retryWaitSeconds: 5.5,
+            },
+          }),
+        ).toThrow();
+      });
+    });
+
+    describe('partial updates (PATCH)', () => {
+      it('should allow updating only chunkSizeBytes', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            chunkSizeBytes: 1_048_576_000,
+          },
+        });
+
+        expect(result.imports).toEqual({
+          chunkSizeBytes: 1_048_576_000,
+        });
+      });
+
+      it('should allow updating only maxRetries', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            maxRetries: 5,
+          },
+        });
+
+        expect(result.imports).toEqual({
+          maxRetries: 5,
+        });
+      });
+
+      it('should allow updating only retryWaitSeconds', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            retryWaitSeconds: 10,
+          },
+        });
+
+        expect(result.imports).toEqual({
+          retryWaitSeconds: 10,
+        });
+      });
+
+      it('should allow updating multiple import settings at once', () => {
+        const result = patchSystemSettingsSchema.parse({
+          imports: {
+            chunkSizeBytes: 2_097_152_000,
+            maxRetries: 5,
+            retryWaitSeconds: 10,
+          },
+        });
+
+        expect(result.imports).toEqual({
+          chunkSizeBytes: 2_097_152_000,
+          maxRetries: 5,
+          retryWaitSeconds: 10,
+        });
+      });
     });
   });
 
