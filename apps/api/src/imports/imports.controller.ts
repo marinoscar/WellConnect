@@ -96,7 +96,7 @@ export class ImportsController {
   async listJobs(@Query() dto: ListImportJobsDto) {
     const { jobs, total } = await this.importsService.listJobs(dto);
     return {
-      data: jobs.map(j => this.importsService.toResponseDto(j)),
+      jobs: jobs.map(j => this.importsService.toResponseDto(j)),
       total,
       page: dto.page ? Number(dto.page) : 1,
       limit: dto.limit ? Number(dto.limit) : 20,
