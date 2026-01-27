@@ -20,6 +20,7 @@ import {
 import { Observable, Subject, filter, map, takeUntil, merge, fromEvent, interval } from 'rxjs';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { AuthSse } from '../auth/decorators/auth-sse.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { User } from '@prisma/client';
@@ -140,8 +141,8 @@ export class ImportsController {
   }
 
   @Get('jobs/:id/stream')
-  @Auth({ permissions: [PERMISSIONS.IMPORTS_READ] })
-  @ApiOperation({ summary: 'Stream job progress via SSE' })
+  @AuthSse({ permissions: [PERMISSIONS.IMPORTS_READ] })
+  @ApiOperation({ summary: 'Stream job progress via SSE (supports token via query param)' })
   @ApiParam({ name: 'id', description: 'Job ID' })
   @ApiResponse({ status: 200, description: 'SSE stream of progress events' })
   @Sse()

@@ -8,6 +8,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { GoogleStrategy } from './strategies/google.strategy';
 import { JwtStrategy } from './strategies/jwt.strategy';
+import { JwtSseStrategy } from './strategies/jwt-sse.strategy';
 import { TokenCleanupTask } from './tasks/token-cleanup.task';
 
 @Module({
@@ -33,7 +34,7 @@ import { TokenCleanupTask } from './tasks/token-cleanup.task';
     AllowlistModule,
   ],
   controllers: [AuthController],
-  providers: [AuthService, GoogleStrategy, JwtStrategy, TokenCleanupTask],
+  providers: [AuthService, GoogleStrategy, JwtStrategy, JwtSseStrategy, TokenCleanupTask],
   exports: [AuthService, JwtModule],
 })
 export class AuthModule {}
