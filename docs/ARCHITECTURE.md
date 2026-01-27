@@ -922,7 +922,199 @@ interface AuthContext {
 
 ## 10. Infrastructure Architecture
 
-### 10.1 Docker Services
+### 10.1 Nginx Reverse Proxy Configuration
+
+#### 10.1.1 Server-Sent Events (SSE) Requirements
+
+The application uses Server-Sent Events (SSE) for real-time streaming, specifically for the `/api/imports/jobs/:id/stream` endpoint that provides live import job logs. SSE endpoints require special reverse proxy configuration to prevent response buffering.
+
+**Critical Configuration for SSE Endpoints:**
+
+When deploying behind nginx or any reverse proxy, SSE endpoints **MUST** have buffering disabled. Without this configuration, events will be buffered and not delivered in real-time.
+
+```nginx
+# SSE endpoint location block (from infra/nginx/nginx.conf)
+location ~ ^/api/imports/jobs/[^/]+/stream$ {
+    proxy_pass http://api_upstream;
+    proxy_http_version 1.1;
+
+    # Standard headers
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Request-ID $request_id;
+    proxy_set_header Connection '';
+
+    # SSE-specific settings - CRITICAL for streaming
+    proxy_buffering off;              # Disables response buffering (REQUIRED)
+    proxy_cache off;                  # Disables caching
+    chunked_transfer_encoding off;    # Required for SSE protocol
+
+    # Long timeout for SSE connections (30 minutes)
+    proxy_connect_timeout 60s;
+    proxy_send_timeout 1800s;         # 30 minutes
+    proxy_read_timeout 1800s;         # 30 minutes
+
+    # Tell upstream to not buffer
+    proxy_set_header X-Accel-Buffering no;
+}
+```
+
+**Key Configuration Directives:**
+
+| Directive | Value | Purpose |
+|-----------|-------|---------|
+| `proxy_buffering` | `off` | **CRITICAL**: Disables nginx buffering so events stream immediately |
+| `proxy_cache` | `off` | Disables response caching |
+| `chunked_transfer_encoding` | `off` | Required for SSE protocol compatibility |
+| `proxy_send_timeout` | `1800s` | Prevents timeout on long-running streams (30 min) |
+| `proxy_read_timeout` | `1800s` | Prevents timeout on long-running streams (30 min) |
+| `X-Accel-Buffering` | `no` | Tells upstream proxies to not buffer |
+| `Connection` | `''` | Prevents connection upgrade headers |
+
+**Location Block Ordering:**
+
+The SSE location block MUST appear **before** the general `/api` location block in nginx.conf. Nginx processes location blocks in order, and more specific patterns must come first:
+
+```nginx
+# CORRECT ORDER:
+# 1. SSE endpoints first (more specific)
+location ~ ^/api/imports/jobs/[^/]+/stream$ { ... }
+
+# 2. General API endpoints second
+location /api { ... }
+
+# INCORRECT ORDER:
+# If general /api comes first, it will match SSE endpoints and use buffering
+```
+
+#### 10.1.2 Other Reverse Proxy Configurations
+
+If using a different reverse proxy or load balancer, similar configuration is required:
+
+**Apache (mod_proxy):**
+```apache
+<Location /api/imports/jobs/*/stream>
+    ProxyPass http://backend:3000
+    ProxyPassReverse http://backend:3000
+
+    # Disable buffering
+    SetEnv proxy-sendchunked 1
+    SetEnv proxy-sendcl 0
+    SetEnv proxy-interim-response start
+</Location>
+```
+
+**AWS Application Load Balancer (ALB):**
+- Ensure `Idle timeout` is set to at least 1800 seconds (30 minutes)
+- ALB does not buffer responses by default, but timeout must accommodate long-running streams
+
+**AWS CloudFront:**
+- CloudFront caches responses by default, which breaks SSE
+- Either exclude SSE paths from CloudFront, or configure cache behavior:
+  - Set `Minimum TTL`, `Maximum TTL`, and `Default TTL` to `0`
+  - Set `Cache-Control` header to `no-cache, no-store, must-revalidate`
+- Alternatively, use WebSockets instead of SSE with CloudFront
+
+**HAProxy:**
+```haproxy
+backend api_backend
+    mode http
+    option http-server-close
+    option http-pretend-keepalive
+
+    # For SSE endpoints
+    acl is_sse path_beg /api/imports/jobs
+    acl is_sse path_end /stream
+    http-request set-var(txn.is_sse) bool(true) if is_sse
+
+    # Disable buffering for SSE
+    option http-buffer-request if !{ var(txn.is_sse) -m bool }
+    timeout server 1800s if { var(txn.is_sse) -m bool }
+```
+
+#### 10.1.3 Troubleshooting SSE Issues
+
+**Symptoms of Buffering Problems:**
+- Events don't appear in real-time
+- All events arrive at once when stream completes
+- Browser DevTools shows connection established but no data flowing
+- `curl` or `wget` doesn't show events until connection closes
+
+**Debugging Steps:**
+
+1. **Verify SSE Response Headers:**
+   ```bash
+   curl -N -H "Authorization: Bearer YOUR_TOKEN" \
+     http://localhost:3636/api/imports/jobs/JOB_ID/stream
+   ```
+   Should see:
+   ```
+   Content-Type: text/event-stream
+   Cache-Control: no-cache
+   Connection: keep-alive
+   ```
+
+2. **Check Browser DevTools:**
+   - Open Network tab
+   - Find the `/stream` request
+   - Check if `Type` shows `eventsource`
+   - Check `Response` tab for real-time event arrival
+   - Look for `Content-Type: text/event-stream`
+
+3. **Test Without Reverse Proxy:**
+   ```bash
+   # Connect directly to API (bypass nginx)
+   curl -N -H "Authorization: Bearer YOUR_TOKEN" \
+     http://localhost:3000/api/imports/jobs/JOB_ID/stream
+   ```
+   If events stream correctly, the issue is in the reverse proxy configuration.
+
+4. **Verify Nginx Configuration:**
+   ```bash
+   # Inside nginx container
+   docker compose exec nginx nginx -t
+
+   # Check which location block matches
+   docker compose exec nginx cat /etc/nginx/nginx.conf | grep -A 15 "location.*stream"
+   ```
+
+5. **Check Nginx Logs:**
+   ```bash
+   # Access logs show buffering status
+   docker compose logs nginx | grep stream
+
+   # Look for upstream response times
+   # If rt (request time) is much larger than urt (upstream response time),
+   # nginx is buffering the response
+   ```
+
+**Common Mistakes:**
+
+| Issue | Symptom | Fix |
+|-------|---------|-----|
+| General `/api` block before SSE block | SSE uses buffered config | Reorder: SSE location before `/api` |
+| `proxy_buffering on` | Events arrive in bursts | Set `proxy_buffering off` |
+| Short `proxy_read_timeout` | Connection closes early | Increase to 1800s (30 min) |
+| Missing `Content-Type` header check | Wrong endpoints get SSE config | Use regex to match only `/stream` paths |
+| Upstream buffering enabled | Events still buffered | Add `X-Accel-Buffering: no` header |
+
+#### 10.1.4 Production Deployment Checklist
+
+When deploying to production with SSE support:
+
+- [ ] Verify SSE location block is **before** general `/api` block
+- [ ] Confirm `proxy_buffering off` is set for SSE endpoints
+- [ ] Set appropriate timeouts (30+ minutes for long-running imports)
+- [ ] Test SSE streaming with real import job in staging environment
+- [ ] Configure upstream load balancer idle timeouts (if applicable)
+- [ ] Verify SSL/TLS termination doesn't interfere with streaming
+- [ ] Test SSE across CDN/CloudFront if used (or exclude SSE paths)
+- [ ] Monitor connection duration in production logs
+- [ ] Set up alerts for SSE connection failures or timeouts
+
+### 10.2 Docker Services
 
 ```yaml
 # Core Services (base.compose.yml)
@@ -939,7 +1131,7 @@ services:
   clickhouse:      # Uptrace storage backend
 ```
 
-### 10.2 Network Topology
+### 10.3 Network Topology
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -970,7 +1162,7 @@ services:
    http://localhost:3636
 ```
 
-### 10.3 Environment Configuration
+### 10.4 Environment Configuration
 
 Key environment variables (see `infra/compose/.env.example`):
 

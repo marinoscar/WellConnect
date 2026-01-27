@@ -176,6 +176,19 @@ If the diff feels “big,” you waited too long. **Split the work and commit so
 3. **Security by Default**: All API endpoints require authentication unless explicitly public
 4. **API-First**: All business logic resides in the API layer
 
+## Infrastructure Notes
+
+### Server-Sent Events (SSE) Configuration
+
+The import job streaming endpoint (`/api/imports/jobs/:id/stream`) uses Server-Sent Events for real-time log delivery. When deploying behind nginx or any reverse proxy:
+
+- **Critical**: SSE endpoints require `proxy_buffering off` to stream events in real-time
+- The SSE location block in `infra/nginx/nginx.conf` must appear **before** the general `/api` block
+- Long timeouts are needed (30 minutes) to accommodate long-running imports
+- See `docs/ARCHITECTURE.md` Section 10.1 for complete SSE configuration details and troubleshooting
+
+**Common deployment mistake**: If events don't stream in real-time (all arrive at once), the reverse proxy is buffering responses.
+
 ## Key Commands
 
 ```bash
