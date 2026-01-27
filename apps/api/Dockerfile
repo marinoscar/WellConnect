@@ -5,10 +5,15 @@
 # -----------------------------------------------------------------------------
 # Base stage
 # -----------------------------------------------------------------------------
-FROM node:20-alpine AS base
+FROM node:20-slim AS base
 WORKDIR /app
-# Install OpenSSL for Prisma compatibility
-RUN apk add --no-cache openssl openssl-dev
+# Install OpenSSL for Prisma and build tools for native modules (DuckDB)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openssl \
+    python3 \
+    make \
+    g++ \
+    && rm -rf /var/lib/apt/lists/*
 RUN corepack enable
 
 # -----------------------------------------------------------------------------
@@ -20,7 +25,7 @@ COPY prisma ./prisma/
 COPY scripts ./scripts/
 # Using npm install since this is a workspace package without its own lock file
 # Set dummy DATABASE_URL for Prisma generate (actual connection not needed at build time)
-RUN npm install --ignore-scripts && \
+RUN npm install && \
     DATABASE_URL="postgresql://dummy:dummy@localhost:5432/dummy" npx prisma generate
 
 # -----------------------------------------------------------------------------
