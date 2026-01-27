@@ -55,18 +55,13 @@ export class DuckDbService implements OnModuleDestroy {
       // Initialize DuckDB connection
       connection = await this.getConnection();
 
-      // Install and load PostgreSQL extension
+      // Install and load PostgreSQL extension (safe to call multiple times)
       await this.executeQuery(connection, 'INSTALL postgres;');
       await this.executeQuery(connection, 'LOAD postgres;');
 
-      // Build PostgreSQL connection string
-      const pgConnectionString = this.buildPostgresConnectionString();
-
-      // Attach PostgreSQL database
-      await this.executeQuery(
-        connection,
-        `ATTACH '${pgConnectionString}' AS pg (TYPE postgres);`
-      );
+      // Attach PostgreSQL database if not already attached
+      // The connection is reused across multiple files, so pg may already exist
+      await this.ensurePostgresAttached(connection);
 
       // Get column names from the DSV file header
       const columns = await this.getDsvColumns(connection, filePath);
@@ -337,6 +332,32 @@ export class DuckDbService implements OnModuleDestroy {
    */
   private sleep(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Ensure PostgreSQL database is attached (idempotent)
+   * The connection is reused across multiple file loads, so we need to
+   * check if pg is already attached before trying to attach again.
+   */
+  private async ensurePostgresAttached(connection: duckdb.Connection): Promise<void> {
+    // Check if pg database is already attached
+    const databases = await this.executeQuery<{ database_name: string }>(
+      connection,
+      `SELECT database_name FROM duckdb_databases() WHERE database_name = 'pg';`
+    );
+
+    if (databases.length > 0) {
+      this.logger.debug('PostgreSQL database already attached as "pg"');
+      return;
+    }
+
+    // Build PostgreSQL connection string and attach
+    const pgConnectionString = this.buildPostgresConnectionString();
+    await this.executeQuery(
+      connection,
+      `ATTACH '${pgConnectionString}' AS pg (TYPE postgres);`
+    );
+    this.logger.debug('PostgreSQL database attached as "pg"');
   }
 
   /**
