@@ -30,8 +30,10 @@ export class ImportProcessingService {
 
   /**
    * Start processing an import job
+   * @param jobId The job ID to process
+   * @param resumeFromCheckpoint If true, attempt to resume from last checkpoint
    */
-  async processJob(jobId: string): Promise<void> {
+  async processJob(jobId: string, resumeFromCheckpoint = false): Promise<void> {
     const job = await this.prisma.importJob.findUnique({ where: { id: jobId } });
     if (!job) {
       throw new Error(`Job ${jobId} not found`);
@@ -50,10 +52,43 @@ export class ImportProcessingService {
     const workDir = path.join(this.baseWorkDir, jobId);
     fs.mkdirSync(workDir, { recursive: true });
 
-    this.logger.log(`Starting job ${jobId} with handler ${job.handlerType}`);
+    // Determine starting phase based on checkpoint
+    let startPhaseIndex = 0;
+    let previousResult: ImportPhaseResult | undefined;
 
-    // Update job status to first phase
-    await this.updateJobStatus(jobId, this.phaseNameToStatus(handler.phases[0].name));
+    if (resumeFromCheckpoint) {
+      const metadata = job.metadata as Record<string, unknown> | null;
+      const checkpoint = metadata?.checkpoint as ImportJobCheckpoint | undefined;
+
+      if (checkpoint && checkpoint.lastCompletedPhaseIndex >= 0) {
+        // Validate checkpoint files still exist
+        const validation = this.validateCheckpointFiles(checkpoint);
+
+        if (validation.valid) {
+          startPhaseIndex = checkpoint.lastCompletedPhaseIndex + 1;
+          // Rebuild previousResult from checkpoint
+          const lastPhaseName = checkpoint.lastCompletedPhaseName;
+          const lastPhaseResult = checkpoint.phaseResults[lastPhaseName];
+          if (lastPhaseResult) {
+            previousResult = {
+              success: true,
+              data: lastPhaseResult.data,
+            };
+          }
+          this.logger.log(
+            `Resuming job ${jobId} from phase index ${startPhaseIndex} (${handler.phases[startPhaseIndex]?.name})`,
+          );
+        } else {
+          this.logger.warn(`Checkpoint validation failed: ${validation.reason}`);
+          this.logger.log(`Falling back to start from beginning for job ${jobId}`);
+        }
+      }
+    }
+
+    this.logger.log(`Starting job ${jobId} with handler ${job.handlerType} at phase index ${startPhaseIndex}`);
+
+    // Update job status to current phase
+    await this.updateJobStatus(jobId, this.phaseNameToStatus(handler.phases[startPhaseIndex].name));
 
     const context: ImportPhaseContext = {
       job,
@@ -62,11 +97,11 @@ export class ImportProcessingService {
       config: job.config as Record<string, unknown>,
     };
 
-    let previousResult: ImportPhaseResult | undefined;
-    let currentPhaseIndex = 0;
+    let currentPhaseIndex = startPhaseIndex;
 
     try {
-      for (const phase of handler.phases) {
+      for (let i = startPhaseIndex; i < handler.phases.length; i++) {
+        const phase = handler.phases[i];
         // Check if job was cancelled before starting phase
         if (await checkCancelled()) {
           this.logger.log(`Job ${jobId} was cancelled before phase ${phase.name}`);
@@ -78,7 +113,7 @@ export class ImportProcessingService {
           return;
         }
 
-        currentPhaseIndex++;
+        currentPhaseIndex = i;
         await this.updateJobPhase(jobId, phase.name);
 
         this.logger.log(`Executing phase: ${phase.name} for job ${jobId}`);
@@ -97,7 +132,7 @@ export class ImportProcessingService {
         });
 
         // Save checkpoint after successful phase completion
-        await this.saveCheckpoint(jobId, currentPhaseIndex - 1, phase.name, previousResult);
+        await this.saveCheckpoint(jobId, i, phase.name, previousResult);
 
         // Check if job was cancelled during phase
         if (await checkCancelled()) {
@@ -140,7 +175,7 @@ export class ImportProcessingService {
             ...(job.metadata as object || {}),
             error: err.message,
             errorStack: err.stack,
-            failedPhase: handler.phases[currentPhaseIndex - 1]?.name,
+            failedPhase: handler.phases[currentPhaseIndex]?.name,
           },
         },
       });
@@ -152,7 +187,7 @@ export class ImportProcessingService {
       });
 
       // Attempt rollback
-      await this.rollbackPhases(context, handler.phases, currentPhaseIndex - 1);
+      await this.rollbackPhases(context, handler.phases, currentPhaseIndex);
     }
   }
 
@@ -236,6 +271,49 @@ export class ImportProcessingService {
     }
 
     return fileState;
+  }
+
+  /**
+   * Validate that checkpoint files still exist for resume
+   */
+  private validateCheckpointFiles(
+    checkpoint: ImportJobCheckpoint,
+  ): { valid: boolean; reason?: string } {
+    const fileState = checkpoint.fileState;
+    if (!fileState) {
+      return { valid: true }; // No files to validate
+    }
+
+    // Validate download file if we're resuming after download phase
+    if (checkpoint.lastCompletedPhaseName === 'download' && fileState.downloadPath) {
+      if (!fs.existsSync(fileState.downloadPath)) {
+        return { valid: false, reason: `Download file not found: ${fileState.downloadPath}` };
+      }
+      if (fileState.downloadFileSize) {
+        const stats = fs.statSync(fileState.downloadPath);
+        if (stats.size !== fileState.downloadFileSize) {
+          return {
+            valid: false,
+            reason: `Download file size mismatch: expected ${fileState.downloadFileSize}, got ${stats.size}`,
+          };
+        }
+      }
+    }
+
+    // Validate extracted files if we're resuming after extract phase
+    if (checkpoint.lastCompletedPhaseName === 'extract' && fileState.extractDir) {
+      if (!fs.existsSync(fileState.extractDir)) {
+        return { valid: false, reason: `Extract directory not found: ${fileState.extractDir}` };
+      }
+      const extractedFiles = fileState.extractedFiles || [];
+      for (const file of extractedFiles) {
+        if (!fs.existsSync(file)) {
+          return { valid: false, reason: `Extracted file not found: ${file}` };
+        }
+      }
+    }
+
+    return { valid: true };
   }
 
   private async rollbackPhases(
