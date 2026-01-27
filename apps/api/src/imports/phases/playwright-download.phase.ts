@@ -3,6 +3,14 @@ import { chromium, Browser, Page, Download } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ImportPhase, ImportPhaseContext, ImportPhaseResult } from '../handlers/import-phase.interface';
+import {
+  BrowserLaunchError,
+  NavigationError,
+  SelectorTimeoutError,
+  DownloadTimeoutError,
+  DownloadStreamError,
+  FileSystemError,
+} from './playwright-download.errors';
 
 export interface PlaywrightDownloadConfig {
   sourceUrl: string;
@@ -24,54 +32,132 @@ export class PlaywrightDownloadPhase implements ImportPhase {
     const { job, emitter, workDir } = context;
 
     let browser: Browser | null = null;
+    let browserContext: any = null;
+    let page: Page | null = null;
 
     try {
       this.logger.log(`Starting download for job ${job.id}`);
       this.emitProgress(emitter, job.id, 'download', 0, 'Launching browser...');
 
-      browser = await chromium.launch({ headless: true });
-      const browserContext = await browser.newContext({ acceptDownloads: true });
-      const page = await browserContext.newPage();
+      // Launch browser
+      try {
+        browser = await chromium.launch({ headless: true });
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 0, `Browser launch failed: ${err.message}`);
+        throw new BrowserLaunchError(err, { jobId: job.id });
+      }
 
-      this.emitProgress(emitter, job.id, 'download', 5, `Navigating to ${config.sourceUrl}`);
-      await page.goto(config.sourceUrl, { waitUntil: 'networkidle' });
+      // Create browser context
+      this.emitProgress(emitter, job.id, 'download', 2, 'Creating browser context...');
+      try {
+        browserContext = await browser.newContext({ acceptDownloads: true });
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 2, `Context creation failed: ${err.message}`);
+        throw new BrowserLaunchError(err, { jobId: job.id, phase: 'context creation' });
+      }
+
+      // Open new page
+      this.emitProgress(emitter, job.id, 'download', 4, 'Opening new page...');
+      try {
+        page = await browserContext.newPage();
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 4, `Page creation failed: ${err.message}`);
+        throw new BrowserLaunchError(err, { jobId: job.id, phase: 'page creation' });
+      }
+
+      // Navigate to URL
+      this.emitProgress(emitter, job.id, 'download', 6, `Navigating to ${config.sourceUrl}...`);
+      if (!page) {
+        throw new BrowserLaunchError(new Error('Page is null'), { jobId: job.id, phase: 'navigation' });
+      }
+      try {
+        await page.goto(config.sourceUrl, { waitUntil: 'networkidle' });
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 6, `Navigation failed: ${err.message}`);
+        throw new NavigationError(config.sourceUrl, err, { jobId: job.id });
+      }
+
+      this.emitProgress(emitter, job.id, 'download', 8, 'Page loaded, waiting for content...');
 
       // Find the download link
       const selector = config.downloadLinkText
         ? `a:has-text("${config.downloadLinkText}")`
         : config.downloadLinkSelector || 'a[href$=".zip"]';
 
-      this.emitProgress(emitter, job.id, 'download', 10, 'Looking for download link...');
-      await page.waitForSelector(selector, { timeout: 30000 });
+      this.emitProgress(emitter, job.id, 'download', 10, `Looking for download link (${selector})...`);
+      const selectorTimeout = 30000;
+      try {
+        await page.waitForSelector(selector, { timeout: selectorTimeout });
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 10, `Selector not found: ${err.message}`);
+        throw new SelectorTimeoutError(selector, config.sourceUrl, selectorTimeout, { jobId: job.id });
+      }
+
+      this.emitProgress(emitter, job.id, 'download', 12, 'Found download link, clicking...');
 
       // Start download
-      const downloadPromise = page.waitForEvent('download', {
-        timeout: config.timeoutMs || 30 * 60 * 1000
-      });
+      const downloadTimeout = config.timeoutMs || 30 * 60 * 1000;
+      const downloadPromise = page.waitForEvent('download', { timeout: downloadTimeout });
 
-      await page.click(selector);
-      this.emitProgress(emitter, job.id, 'download', 15, 'Download started...');
+      this.emitProgress(emitter, job.id, 'download', 14, 'Waiting for download to start...');
+      try {
+        await page.click(selector);
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 14, `Click failed: ${err.message}`);
+        throw new NavigationError(config.sourceUrl, err, { jobId: job.id, action: 'click', selector });
+      }
 
-      const download = await downloadPromise;
+      let download: Download;
+      try {
+        download = await downloadPromise;
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 14, `Download timeout: ${err.message}`);
+        throw new DownloadTimeoutError(downloadTimeout, { jobId: job.id, selector });
+      }
+
       const suggestedFilename = download.suggestedFilename();
       const downloadPath = path.join(workDir, suggestedFilename);
 
       this.logger.log(`Downloading: ${suggestedFilename} to ${downloadPath}`);
+      this.emitProgress(emitter, job.id, 'download', 15, `Download started: ${suggestedFilename}`);
 
       // Stream download with progress tracking
-      const stream = await download.createReadStream();
-      if (!stream) {
-        throw new Error('Failed to create download stream');
+      this.emitProgress(emitter, job.id, 'download', 16, 'Creating download stream...');
+      let stream;
+      try {
+        stream = await download.createReadStream();
+        if (!stream) {
+          throw new Error('createReadStream returned null');
+        }
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 16, `Stream creation failed: ${err.message}`);
+        throw new DownloadStreamError(err, { jobId: job.id, fileName: suggestedFilename });
       }
 
-      const writeStream = fs.createWriteStream(downloadPath);
+      let writeStream;
+      try {
+        writeStream = fs.createWriteStream(downloadPath);
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 16, `Write stream creation failed: ${err.message}`);
+        throw new FileSystemError('createWriteStream', downloadPath, err, { jobId: job.id });
+      }
+
       let downloadedBytes = 0;
-      let lastProgress = 15;
+      let lastProgress = 17;
 
       stream.on('data', (chunk: Buffer) => {
         downloadedBytes += chunk.length;
-        // Emit progress every ~10MB
-        const progress = Math.min(90, 15 + Math.floor(downloadedBytes / (10 * 1024 * 1024)));
+        // Emit progress every ~5MB
+        const progress = Math.min(90, 17 + Math.floor(downloadedBytes / (5 * 1024 * 1024)));
         if (progress > lastProgress) {
           lastProgress = progress;
           const mbDownloaded = (downloadedBytes / (1024 * 1024)).toFixed(1);
@@ -79,15 +165,31 @@ export class PlaywrightDownloadPhase implements ImportPhase {
         }
       });
 
-      await new Promise<void>((resolve, reject) => {
-        stream.pipe(writeStream);
-        writeStream.on('finish', resolve);
-        writeStream.on('error', reject);
-        stream.on('error', reject);
-      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          stream.pipe(writeStream);
+          writeStream.on('finish', resolve);
+          writeStream.on('error', reject);
+          stream.on('error', reject);
+        });
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', lastProgress, `Stream error: ${err.message}`);
+        throw new DownloadStreamError(err, { jobId: job.id, fileName: suggestedFilename, downloadedBytes });
+      }
+
+      this.emitProgress(emitter, job.id, 'download', 95, 'Finalizing download...');
 
       // Verify download
-      const stats = fs.statSync(downloadPath);
+      let stats;
+      try {
+        stats = fs.statSync(downloadPath);
+      } catch (error) {
+        const err = error as Error;
+        this.emitProgress(emitter, job.id, 'download', 95, `File verification failed: ${err.message}`);
+        throw new FileSystemError('statSync', downloadPath, err, { jobId: job.id });
+      }
+
       this.logger.log(`Download complete: ${downloadPath} (${stats.size} bytes)`);
       this.emitProgress(emitter, job.id, 'download', 100, `Download complete: ${(stats.size / (1024 * 1024)).toFixed(1)} MB`);
 
