@@ -338,6 +338,197 @@ describe('Imports (Integration)', () => {
       expect(response.body).toHaveProperty('limit', 20);
     });
 
+    describe('pagination parameters', () => {
+      it('should coerce string query params to numbers', async () => {
+        const admin = await createMockAdminUser(context);
+
+        prismaMock.importJob.findMany.mockResolvedValue([]);
+        prismaMock.importJob.count.mockResolvedValue(0);
+
+        // Query params arrive as strings from HTTP
+        const response = await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?page=1&limit=10')
+          .set(authHeader(admin.accessToken))
+          .expect(200);
+
+        expect(response.body.page).toBe(1);
+        expect(response.body.limit).toBe(10);
+
+        // Verify Prisma was called with correct skip/take values
+        expect(prismaMock.importJob.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            skip: 0, // (1 - 1) * 10
+            take: 10,
+          })
+        );
+      });
+
+      it('should calculate correct skip/take for page 2', async () => {
+        const admin = await createMockAdminUser(context);
+
+        prismaMock.importJob.findMany.mockResolvedValue([]);
+        prismaMock.importJob.count.mockResolvedValue(0);
+
+        await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?page=2&limit=10')
+          .set(authHeader(admin.accessToken))
+          .expect(200);
+
+        expect(prismaMock.importJob.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            skip: 10, // (2 - 1) * 10
+            take: 10,
+          })
+        );
+      });
+
+      it('should calculate correct skip/take for page 3 with limit 25', async () => {
+        const admin = await createMockAdminUser(context);
+
+        prismaMock.importJob.findMany.mockResolvedValue([]);
+        prismaMock.importJob.count.mockResolvedValue(0);
+
+        await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?page=3&limit=25')
+          .set(authHeader(admin.accessToken))
+          .expect(200);
+
+        expect(prismaMock.importJob.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            skip: 50, // (3 - 1) * 25
+            take: 25,
+          })
+        );
+      });
+
+      it('should apply default values when params not provided', async () => {
+        const admin = await createMockAdminUser(context);
+
+        prismaMock.importJob.findMany.mockResolvedValue([]);
+        prismaMock.importJob.count.mockResolvedValue(0);
+
+        const response = await request(context.app.getHttpServer())
+          .get('/api/imports/jobs')
+          .set(authHeader(admin.accessToken))
+          .expect(200);
+
+        expect(response.body.page).toBe(1);
+        expect(response.body.limit).toBe(20);
+
+        expect(prismaMock.importJob.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            skip: 0, // (1 - 1) * 20
+            take: 20,
+          })
+        );
+      });
+
+      it('should reject page=0', async () => {
+        const admin = await createMockAdminUser(context);
+
+        const response = await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?page=0')
+          .set(authHeader(admin.accessToken))
+          .expect(400);
+
+        expect(response.body.message).toBeDefined();
+      });
+
+      it('should reject negative page numbers', async () => {
+        const admin = await createMockAdminUser(context);
+
+        const response = await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?page=-1')
+          .set(authHeader(admin.accessToken))
+          .expect(400);
+
+        expect(response.body.message).toBeDefined();
+      });
+
+      it('should reject limit=0', async () => {
+        const admin = await createMockAdminUser(context);
+
+        const response = await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?limit=0')
+          .set(authHeader(admin.accessToken))
+          .expect(400);
+
+        expect(response.body.message).toBeDefined();
+      });
+
+      it('should reject limit exceeding maximum (100)', async () => {
+        const admin = await createMockAdminUser(context);
+
+        const response = await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?limit=101')
+          .set(authHeader(admin.accessToken))
+          .expect(400);
+
+        expect(response.body.message).toBeDefined();
+      });
+
+      it('should reject non-numeric page values', async () => {
+        const admin = await createMockAdminUser(context);
+
+        const response = await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?page=abc')
+          .set(authHeader(admin.accessToken))
+          .expect(400);
+
+        expect(response.body.message).toBeDefined();
+      });
+
+      it('should reject non-numeric limit values', async () => {
+        const admin = await createMockAdminUser(context);
+
+        const response = await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?limit=xyz')
+          .set(authHeader(admin.accessToken))
+          .expect(400);
+
+        expect(response.body.message).toBeDefined();
+      });
+
+      it('should accept maximum allowed limit (100)', async () => {
+        const admin = await createMockAdminUser(context);
+
+        prismaMock.importJob.findMany.mockResolvedValue([]);
+        prismaMock.importJob.count.mockResolvedValue(0);
+
+        const response = await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?limit=100')
+          .set(authHeader(admin.accessToken))
+          .expect(200);
+
+        expect(response.body.limit).toBe(100);
+
+        expect(prismaMock.importJob.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            take: 100,
+          })
+        );
+      });
+
+      it('should handle large page numbers correctly', async () => {
+        const admin = await createMockAdminUser(context);
+
+        prismaMock.importJob.findMany.mockResolvedValue([]);
+        prismaMock.importJob.count.mockResolvedValue(0);
+
+        await request(context.app.getHttpServer())
+          .get('/api/imports/jobs?page=100&limit=10')
+          .set(authHeader(admin.accessToken))
+          .expect(200);
+
+        expect(prismaMock.importJob.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            skip: 990, // (100 - 1) * 10
+            take: 10,
+          })
+        );
+      });
+    });
+
     it('should support filtering by status', async () => {
       const admin = await createMockAdminUser(context);
 
