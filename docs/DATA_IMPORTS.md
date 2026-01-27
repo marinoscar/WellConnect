@@ -380,7 +380,94 @@ for (attempt = 0; attempt <= maxRetries; attempt++) {
 **Behavior on Failure:**
 - Successfully inserted chunks are NOT rolled back
 - Job is marked as `failed` after exhausting retries
-- Retry the job to restart from the beginning with `TRUNCATE`
+- Checkpoint is saved after each completed phase for resume capability
+- Retry the job to resume from the last completed phase (see [Checkpoint/Resume](#checkpointresume))
+
+### Checkpoint/Resume
+
+The import system saves checkpoints after each successful phase, enabling failed jobs to resume from where they left off instead of starting over.
+
+#### How It Works
+
+After each phase completes successfully, a checkpoint is saved to the job's `metadata` field containing:
+- Last completed phase index and name
+- Phase results (data produced by each phase)
+- File state (paths and sizes for validation)
+
+When retrying a job:
+1. System checks if a valid checkpoint exists
+2. Validates that checkpoint files still exist on disk
+3. If valid, resumes from the next phase after the checkpoint
+4. If invalid (files deleted), falls back to fresh start
+
+#### Checkpoint Data Structure
+
+```typescript
+interface ImportJobCheckpoint {
+  lastCompletedPhaseIndex: number;     // 0-based index
+  lastCompletedPhaseName: string;      // e.g., "download", "extract"
+  checkpointedAt: string;              // ISO timestamp
+  phaseResults: {
+    [phaseName: string]: {
+      completedAt: string;
+      data: Record<string, unknown>;   // Phase output data
+    };
+  };
+  fileState?: {
+    downloadPath?: string;
+    downloadFileSize?: number;
+    extractDir?: string;
+    extractedFiles?: string[];
+  };
+}
+```
+
+#### Resume Behavior by Phase
+
+| Failed During | Retry Behavior |
+|---------------|----------------|
+| Download | Starts from beginning (no checkpoint yet) |
+| Extract | Skips download, resumes from extract |
+| Load | Skips download and extract, resumes from load |
+| Cleanup | Skips all phases, runs cleanup only |
+
+#### Checkpoint Validation
+
+Before resuming, the system validates checkpoint integrity:
+
+1. **Download checkpoint**: Verifies downloaded file exists with correct size
+2. **Extract checkpoint**: Verifies extract directory and all extracted files exist
+
+If validation fails (e.g., temp files were deleted), the job automatically falls back to a fresh start.
+
+#### Example: Retry with Resume
+
+```bash
+# Job failed during load phase
+$ importer status abc123
+Status: failed
+Current Phase: load
+Checkpoint: extract (download and extract completed)
+
+# Retry - will resume from load phase
+$ importer retry abc123
+Resuming job abc123 from phase index 2 (load)
+```
+
+#### Metadata After Retry
+
+```json
+{
+  "checkpoint": {
+    "lastCompletedPhaseIndex": 1,
+    "lastCompletedPhaseName": "extract",
+    "phaseResults": { ... }
+  },
+  "retryCount": 2,
+  "lastRetryAt": "2026-01-15T14:30:00Z",
+  "lastRetryBy": "user-id-123"
+}
+```
 
 ---
 
@@ -591,9 +678,11 @@ POST /api/imports/jobs/:id/retry
 ```
 
 **Behavior:**
-- Only allowed if job status is `failed`
-- Creates a new job with same configuration
-- Original job remains in history
+- Only allowed if job status is `failed` or `cancelled`
+- Resumes from checkpoint if available (skips completed phases)
+- Falls back to fresh start if checkpoint files are missing
+- Same job ID is reused (no new job created)
+- Retry count tracked in metadata
 
 #### Cancel Running Job
 
