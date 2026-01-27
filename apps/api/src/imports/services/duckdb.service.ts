@@ -224,7 +224,8 @@ export class DuckDbService implements OnModuleDestroy {
        ${whereClause};`
     );
 
-    return countResult[0]?.count || 0;
+    // DuckDB returns BigInt for COUNT(*), convert to Number
+    return Number(countResult[0]?.count) || 0;
   }
 
   /**
@@ -310,12 +311,13 @@ export class DuckDbService implements OnModuleDestroy {
         await this.executeQuery(connection, insertSql);
 
         // Count rows inserted (for this chunk)
+        // DuckDB returns BigInt for COUNT(*), convert to Number
         const countResult = await this.executeQuery<{ count: number }>(
           connection,
           `SELECT COUNT(*) as count FROM staging LIMIT ${limit} OFFSET ${offset};`
         );
 
-        return countResult[0]?.count || 0;
+        return Number(countResult[0]?.count) || 0;
       } catch (error) {
         lastError = error as Error;
         if (attempt === maxRetries) {
