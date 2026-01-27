@@ -17,7 +17,7 @@ import {
   ApiResponse,
   ApiParam,
 } from '@nestjs/swagger';
-import { Observable, Subject, filter, map, takeUntil, merge, fromEvent, interval } from 'rxjs';
+import { Observable, Subject, map, takeUntil, merge, interval } from 'rxjs';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { AuthSse } from '../auth/decorators/auth-sse.decorator';
@@ -36,6 +36,9 @@ import {
 import {
   IMPORT_EVENTS,
   ImportProgressEvent,
+  ImportPhaseStartEvent,
+  ImportPhaseCompleteEvent,
+  ImportFileProgressEvent,
   ImportCompleteEvent,
 } from './events';
 
@@ -154,46 +157,80 @@ export class ImportsController {
     const endSubject = new Subject<void>();
     this.jobStreams.set(id, endSubject);
 
-    // Create observables for each event type
-    const progress$ = fromEvent(this.emitter, IMPORT_EVENTS.PROGRESS).pipe(
-      filter((event: any): event is ImportProgressEvent => event.jobId === id),
-      map((event): MessageEvent => ({
-        type: 'progress',
-        data: JSON.stringify(event),
-      })),
-    );
+    // Create subjects for each event type
+    const progressSubject = new Subject<MessageEvent>();
+    const phaseStartSubject = new Subject<MessageEvent>();
+    const phaseCompleteSubject = new Subject<MessageEvent>();
+    const fileProgressSubject = new Subject<MessageEvent>();
+    const completeSubject = new Subject<MessageEvent>();
 
-    const phaseStart$ = fromEvent(this.emitter, IMPORT_EVENTS.PHASE_START).pipe(
-      filter((event: any) => event.jobId === id),
-      map((event): MessageEvent => ({
-        type: 'phase_start',
-        data: JSON.stringify(event),
-      })),
-    );
+    // Set up EventEmitter2 listeners with Subject bridging
+    const progressListener = (event: ImportProgressEvent) => {
+      if (event.jobId === id) {
+        progressSubject.next({
+          type: 'progress',
+          data: JSON.stringify(event),
+        });
+      }
+    };
 
-    const phaseComplete$ = fromEvent(this.emitter, IMPORT_EVENTS.PHASE_COMPLETE).pipe(
-      filter((event: any) => event.jobId === id),
-      map((event): MessageEvent => ({
-        type: 'phase_complete',
-        data: JSON.stringify(event),
-      })),
-    );
+    const phaseStartListener = (event: ImportPhaseStartEvent) => {
+      if (event.jobId === id) {
+        phaseStartSubject.next({
+          type: 'phase_start',
+          data: JSON.stringify(event),
+        });
+      }
+    };
 
-    const fileProgress$ = fromEvent(this.emitter, IMPORT_EVENTS.FILE_PROGRESS).pipe(
-      filter((event: any) => event.jobId === id),
-      map((event): MessageEvent => ({
-        type: 'file_progress',
-        data: JSON.stringify(event),
-      })),
-    );
+    const phaseCompleteListener = (event: ImportPhaseCompleteEvent) => {
+      if (event.jobId === id) {
+        phaseCompleteSubject.next({
+          type: 'phase_complete',
+          data: JSON.stringify(event),
+        });
+      }
+    };
 
-    const complete$ = fromEvent(this.emitter, IMPORT_EVENTS.COMPLETE).pipe(
-      filter((event: any): event is ImportCompleteEvent => event.jobId === id),
-      map((event): MessageEvent => ({
-        type: 'complete',
-        data: JSON.stringify(event),
-      })),
-    );
+    const fileProgressListener = (event: ImportFileProgressEvent) => {
+      if (event.jobId === id) {
+        fileProgressSubject.next({
+          type: 'file_progress',
+          data: JSON.stringify(event),
+        });
+      }
+    };
+
+    const completeListener = (event: ImportCompleteEvent) => {
+      if (event.jobId === id) {
+        completeSubject.next({
+          type: 'complete',
+          data: JSON.stringify(event),
+        });
+        // Signal stream end when job completes
+        endSubject.next();
+        endSubject.complete();
+      }
+    };
+
+    // Register all event listeners
+    this.emitter.on(IMPORT_EVENTS.PROGRESS, progressListener);
+    this.emitter.on(IMPORT_EVENTS.PHASE_START, phaseStartListener);
+    this.emitter.on(IMPORT_EVENTS.PHASE_COMPLETE, phaseCompleteListener);
+    this.emitter.on(IMPORT_EVENTS.FILE_PROGRESS, fileProgressListener);
+    this.emitter.on(IMPORT_EVENTS.COMPLETE, completeListener);
+
+    // Clean up listeners when stream ends
+    endSubject.subscribe({
+      complete: () => {
+        this.emitter.off(IMPORT_EVENTS.PROGRESS, progressListener);
+        this.emitter.off(IMPORT_EVENTS.PHASE_START, phaseStartListener);
+        this.emitter.off(IMPORT_EVENTS.PHASE_COMPLETE, phaseCompleteListener);
+        this.emitter.off(IMPORT_EVENTS.FILE_PROGRESS, fileProgressListener);
+        this.emitter.off(IMPORT_EVENTS.COMPLETE, completeListener);
+        this.jobStreams.delete(id);
+      },
+    });
 
     // Heartbeat to keep connection alive
     const heartbeat$ = interval(30000).pipe(
@@ -205,11 +242,11 @@ export class ImportsController {
 
     // Merge all streams and take until job completes or connection closes
     return merge(
-      progress$,
-      phaseStart$,
-      phaseComplete$,
-      fileProgress$,
-      complete$,
+      progressSubject.asObservable(),
+      phaseStartSubject.asObservable(),
+      phaseCompleteSubject.asObservable(),
+      fileProgressSubject.asObservable(),
+      completeSubject.asObservable(),
       heartbeat$,
     ).pipe(
       takeUntil(endSubject),
