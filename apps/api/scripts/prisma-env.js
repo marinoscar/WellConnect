@@ -19,11 +19,14 @@
  */
 
 const { spawn } = require('child_process');
+const path = require('path');
 
-// Load .env files if running outside Docker
+// Load .env from infra/compose/.env (single source of truth)
 if (process.env.NODE_ENV !== 'production') {
   try {
-    require('dotenv').config();
+    const envPath = path.resolve(__dirname, '../../../infra/compose/.env');
+    require('dotenv').config({ path: envPath });
+    console.log('Environment variables loaded from infra/compose/.env');
   } catch (err) {
     // dotenv might not be available in production builds, that's OK
   }
