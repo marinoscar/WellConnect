@@ -48,7 +48,7 @@ export class ImportProcessingService {
     this.logger.log(`Starting job ${jobId} with handler ${job.handlerType}`);
 
     // Update job status to first phase
-    await this.updateJobStatus(jobId, handler.phases[0].name as ImportJobStatus);
+    await this.updateJobStatus(jobId, this.phaseNameToStatus(handler.phases[0].name));
 
     const context: ImportPhaseContext = {
       job,
@@ -165,6 +165,25 @@ export class ImportProcessingService {
         }
       }
     }
+  }
+
+  /**
+   * Map phase names to ImportJobStatus enum values
+   */
+  private phaseNameToStatus(phaseName: string): ImportJobStatus {
+    const mapping: Record<string, ImportJobStatus> = {
+      download: 'downloading',
+      extract: 'extracting',
+      load: 'loading',
+      cleanup: 'cleanup',
+    };
+
+    const status = mapping[phaseName];
+    if (!status) {
+      throw new Error(`Unknown phase name: ${phaseName}`);
+    }
+
+    return status;
   }
 
   private async updateJobStatus(jobId: string, status: ImportJobStatus): Promise<void> {
