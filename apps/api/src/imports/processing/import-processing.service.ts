@@ -5,7 +5,12 @@ import * as path from 'path';
 import * as os from 'os';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ImportHandlerRegistry } from '../handlers/import-handler.registry';
-import { ImportPhaseContext, ImportPhaseResult } from '../handlers/import-phase.interface';
+import {
+  ImportPhaseContext,
+  ImportPhaseResult,
+  ImportJobCheckpoint,
+  ImportCheckpointFileState,
+} from '../handlers/import-phase.interface';
 import { ImportJob, ImportJobStatus } from '@prisma/client';
 import { IMPORT_EVENTS } from '../events';
 
@@ -91,6 +96,9 @@ export class ImportProcessingService {
           result: previousResult
         });
 
+        // Save checkpoint after successful phase completion
+        await this.saveCheckpoint(jobId, currentPhaseIndex - 1, phase.name, previousResult);
+
         // Check if job was cancelled during phase
         if (await checkCancelled()) {
           this.logger.log(`Job ${jobId} was cancelled during phase ${phase.name}`);
@@ -146,6 +154,88 @@ export class ImportProcessingService {
       // Attempt rollback
       await this.rollbackPhases(context, handler.phases, currentPhaseIndex - 1);
     }
+  }
+
+  /**
+   * Save checkpoint after a phase completes successfully
+   */
+  private async saveCheckpoint(
+    jobId: string,
+    phaseIndex: number,
+    phaseName: string,
+    result: ImportPhaseResult,
+  ): Promise<void> {
+    const job = await this.prisma.importJob.findUnique({ where: { id: jobId } });
+    if (!job) {
+      return;
+    }
+
+    const existingMetadata = (job.metadata as Record<string, unknown>) || {};
+    const existingCheckpoint = (existingMetadata.checkpoint as ImportJobCheckpoint) || {
+      lastCompletedPhaseIndex: -1,
+      lastCompletedPhaseName: '',
+      checkpointedAt: '',
+      phaseResults: {},
+    };
+
+    // Build file state for verification on resume
+    const fileState = this.buildFileState(result, phaseName, existingCheckpoint.fileState);
+
+    const checkpoint: ImportJobCheckpoint = {
+      lastCompletedPhaseIndex: phaseIndex,
+      lastCompletedPhaseName: phaseName,
+      checkpointedAt: new Date().toISOString(),
+      phaseResults: {
+        ...existingCheckpoint.phaseResults,
+        [phaseName]: {
+          completedAt: new Date().toISOString(),
+          data: result.data || {},
+        },
+      },
+      fileState,
+    };
+
+    const updatedMetadata = {
+      ...existingMetadata,
+      checkpoint,
+    };
+
+    await this.prisma.importJob.update({
+      where: { id: jobId },
+      data: {
+        metadata: updatedMetadata as object,
+      },
+    });
+
+    this.logger.log(`Saved checkpoint for job ${jobId} after phase ${phaseName} (index ${phaseIndex})`);
+  }
+
+  /**
+   * Build file state for checkpoint validation
+   */
+  private buildFileState(
+    result: ImportPhaseResult,
+    phaseName: string,
+    existingFileState?: ImportCheckpointFileState,
+  ): ImportCheckpointFileState {
+    const fileState: ImportCheckpointFileState = { ...existingFileState };
+
+    if (phaseName === 'download' && result.data?.downloadPath) {
+      const downloadPath = result.data.downloadPath as string;
+      fileState.downloadPath = downloadPath;
+      if (fs.existsSync(downloadPath)) {
+        const stats = fs.statSync(downloadPath);
+        fileState.downloadFileSize = stats.size;
+      }
+    }
+
+    if (phaseName === 'extract' && result.data?.extractDir) {
+      fileState.extractDir = result.data.extractDir as string;
+      fileState.extractedFiles = result.data.extractedFiles as string[];
+      fileState.extractedFilesCount = (result.data.extractedFiles as string[])?.length || 0;
+    }
+
+    return fileState;
   }
 
   private async rollbackPhases(
