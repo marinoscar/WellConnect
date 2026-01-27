@@ -113,9 +113,9 @@ export class DuckDbService implements OnModuleDestroy {
       const selectColumns = columns.map(col => {
         const colUpper = col.toUpperCase();
         if (dateColumnSet.has(colUpper)) {
-          // Transform date: handle empty strings and parse DD-MON-YY format
+          // Transform date: handle empty strings, NULL, and placeholder values like "00000000" or "000000"
           // TRY_STRPTIME returns NULL on parse failure (empty string, invalid format)
-          return `CASE WHEN TRIM("${col}") = '' OR "${col}" IS NULL THEN NULL ELSE TRY_STRPTIME(UPPER("${col}"), '${dateFormat}')::DATE END AS ${col.toLowerCase()}`;
+          return `CASE WHEN TRIM("${col}") = '' OR "${col}" IS NULL OR REGEXP_MATCHES("${col}", '^0+$') THEN NULL ELSE TRY_STRPTIME(UPPER("${col}"), '${dateFormat}')::DATE END AS ${col.toLowerCase()}`;
         }
         return `"${col}" AS ${col.toLowerCase()}`;
       }).join(', ');
