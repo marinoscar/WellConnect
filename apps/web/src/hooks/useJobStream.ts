@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { api } from '../services/api';
 
 interface ProgressEvent {
   jobId: string;
@@ -66,7 +67,15 @@ export function useJobStream(jobId: string, enabled: boolean = true) {
   useEffect(() => {
     if (!enabled || !jobId) return;
 
-    const eventSource = new EventSource(`/api/imports/jobs/${jobId}/stream`, {
+    // Get access token for SSE authentication (EventSource doesn't support custom headers)
+    const accessToken = api.getAccessToken();
+    if (!accessToken) {
+      console.error('Cannot connect to job stream: no access token available');
+      setState(prev => ({ ...prev, connected: false }));
+      return;
+    }
+
+    const eventSource = new EventSource(`/api/imports/jobs/${jobId}/stream?token=${accessToken}`, {
       withCredentials: true,
     });
 
