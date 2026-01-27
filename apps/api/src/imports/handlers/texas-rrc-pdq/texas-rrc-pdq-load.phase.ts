@@ -3,7 +3,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { SystemSettingsService } from '../../../settings/system-settings/system-settings.service';
 import * as path from 'path';
 import { ImportPhase, ImportPhaseContext, ImportPhaseResult } from '../import-phase.interface';
-import { DSV_TABLE_MAPPING, TexasRrcPdqConfig, CYCLE_YEAR_FILTERED_TABLES } from './texas-rrc-pdq.config';
+import { DSV_TABLE_MAPPING, TexasRrcPdqConfig, CYCLE_YEAR_FILTERED_TABLES, DATE_COLUMNS_BY_FILE, ORACLE_DATE_FORMAT } from './texas-rrc-pdq.config';
 import { DuckDbService } from '../../services/duckdb.service';
 
 @Injectable()
@@ -77,6 +77,9 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
         // Check if this file should be filtered by cycle_year
         const shouldFilterByCycleYear = CYCLE_YEAR_FILTERED_TABLES.has(fileName);
 
+        // Get date columns for this file (if any)
+        const dateColumns = DATE_COLUMNS_BY_FILE[fileName] || [];
+
         const rowsLoaded = await this.loadDsvFile(
           filePath,
           tableName,
@@ -86,6 +89,7 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
           chunkSizeRows,
           importSettings.maxRetries,
           importSettings.retryWaitSeconds,
+          dateColumns,
           (loaded, total) => {
             // Emit file-level progress
             emitter.emit('import.file.progress', {
@@ -150,6 +154,7 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
     chunkSizeRows: number,
     maxRetries: number,
     retryWaitSeconds: number,
+    dateColumns: string[],
     onProgress?: (loaded: number, total: number) => void,
   ): Promise<bigint> {
     // Use DuckDB for efficient out-of-core processing
@@ -162,6 +167,8 @@ export class TexasRrcPdqLoadPhase implements ImportPhase {
       chunkSizeRows,
       maxRetries,
       retryWaitSeconds,
+      dateColumns,
+      dateFormat: ORACLE_DATE_FORMAT,
       onProgress,
     });
 

@@ -41,3 +41,30 @@ export const DSV_TABLE_MAPPING: Record<string, string> = {
   'OG_SUMMARY_ONSHORE_LEASE_DATA_TABLE.dsv': 'pdq_raw.og_summary_onshore_lease',
   'OG_WELL_COMPLETION_DATA_TABLE.dsv': 'pdq_raw.og_well_completion',
 };
+
+/**
+ * Date columns by DSV file that need format transformation.
+ * Format is Oracle DD-MON-YY (e.g., "16-DEC-25", "03-FEB-72")
+ * DuckDB strptime format: '%d-%b-%y'
+ */
+export const DATE_COLUMNS_BY_FILE: Record<string, string[]> = {
+  'GP_DATE_RANGE_CYCLE_DATA_TABLE.dsv': [
+    'GAS_EXTRACT_DATE',
+    'OIL_EXTRACT_DATE',
+  ],
+  'OG_FIELD_DW_DATA_TABLE.dsv': [
+    'O_RESCIND_DT',
+    'O_DISCOVERY_DT',
+    'G_DISCOVERY_DT',
+    'CREATE_DT',
+    'MODIFY_DT',
+  ],
+  'OG_OPERATOR_DW_DATA_TABLE.dsv': [
+    'EFILE_EFFECTIVE_DT',
+    'CREATE_DT',
+    'MODIFY_DT',
+  ],
+};
+
+// DuckDB strptime format for Oracle DD-MON-YY dates
+export const ORACLE_DATE_FORMAT = '%d-%b-%y';

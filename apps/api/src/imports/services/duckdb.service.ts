@@ -13,6 +13,8 @@ export interface DuckDbLoadOptions {
   chunkSizeRows?: number;     // Rows per chunk (default 1,000,000 for ~500MB)
   maxRetries?: number;        // Default 3
   retryWaitSeconds?: number;  // Default 5
+  dateColumns?: string[];     // Column names that contain dates (uppercase)
+  dateFormat?: string;        // DuckDB strptime format (default: '%d-%b-%y' for Oracle DD-MON-YY)
 }
 
 @Injectable()
@@ -44,8 +46,11 @@ export class DuckDbService implements OnModuleDestroy {
       chunkSizeRows = 1_000_000,
       maxRetries = 3,
       retryWaitSeconds = 5,
+      dateColumns = [],
+      dateFormat = '%d-%b-%y', // Oracle DD-MON-YY format
     } = options;
     const fileName = path.basename(filePath);
+    const dateColumnSet = new Set(dateColumns.map(c => c.toUpperCase()));
 
     this.logger.log(`Starting DuckDB load for ${fileName} -> ${tableName}`);
 
@@ -104,7 +109,16 @@ export class DuckDbService implements OnModuleDestroy {
       const columnNames = columns.map(c => c.toLowerCase());
 
       // Build the SELECT clause with column aliasing (DSV uses UPPERCASE, Pg uses lowercase)
-      const selectColumns = columns.map(col => `"${col}" AS ${col.toLowerCase()}`).join(', ');
+      // Date columns are transformed from Oracle DD-MON-YY format to DATE type
+      const selectColumns = columns.map(col => {
+        const colUpper = col.toUpperCase();
+        if (dateColumnSet.has(colUpper)) {
+          // Transform date: handle empty strings and parse DD-MON-YY format
+          // TRY_STRPTIME returns NULL on parse failure (empty string, invalid format)
+          return `CASE WHEN TRIM("${col}") = '' OR "${col}" IS NULL THEN NULL ELSE TRY_STRPTIME(UPPER("${col}"), '${dateFormat}')::DATE END AS ${col.toLowerCase()}`;
+        }
+        return `"${col}" AS ${col.toLowerCase()}`;
+      }).join(', ');
 
       // Build the row_hash computation using MD5 of concatenated columns
       const hashExpression = `md5(concat_ws('|', ${columnNames.join(', ')}))`;
