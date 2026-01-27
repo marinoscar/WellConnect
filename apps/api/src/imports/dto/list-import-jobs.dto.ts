@@ -1,31 +1,12 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, IsEnum, IsInt, Min, Max } from 'class-validator';
-import { Type } from 'class-transformer';
+import { createZodDto } from 'nestjs-zod';
+import { z } from 'zod';
 import { ImportJobStatus } from '@prisma/client';
 
-export class ListImportJobsDto {
-  @ApiPropertyOptional({ description: 'Filter by handler type' })
-  @IsOptional()
-  @IsString()
-  handlerType?: string;
+export const listImportJobsSchema = z.object({
+  handlerType: z.string().optional(),
+  status: z.nativeEnum(ImportJobStatus).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
 
-  @ApiPropertyOptional({ enum: ImportJobStatus, description: 'Filter by status' })
-  @IsOptional()
-  @IsEnum(ImportJobStatus)
-  status?: ImportJobStatus;
-
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page?: number = 1;
-
-  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  limit?: number = 20;
-}
+export class ListImportJobsDto extends createZodDto(listImportJobsSchema) {}
