@@ -1,7 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
-import { ExtractJwt, Strategy, StrategyOptions } from 'passport-jwt';
+import { ExtractJwt, Strategy } from 'passport-jwt';
 import { Request } from 'express';
 import { AuthService } from '../auth.service';
 import { AuthenticatedUser } from '../interfaces/authenticated-user.interface';
@@ -46,8 +46,7 @@ export class JwtSseStrategy extends PassportStrategy(Strategy, 'jwt-sse') {
       jwtFromRequest: extractJwtFromHeaderOrQuery,
       ignoreExpiration: false,
       secretOrKey: configService.get<string>('jwt.secret') || 'fallback-secret',
-      passReqToCallback: false,
-    } as StrategyOptions);
+    });
   }
 
   /**
