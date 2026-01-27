@@ -89,7 +89,7 @@ export default function ImportJobDetailPage() {
           onBack={handleBack}
         />
 
-        {streamState.logs.length > 0 && (
+        {(isJobRunning || streamState.logs.length > 0) && (
           <Box sx={{ mt: 3 }}>
             <ImportLogStream logs={streamState.logs} />
           </Box>

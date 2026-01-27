@@ -7,6 +7,7 @@ import {
   Tooltip,
   FormControlLabel,
   Switch,
+  CircularProgress,
 } from '@mui/material';
 import { ContentCopy as CopyIcon } from '@mui/icons-material';
 import type { LogEntry } from '../../hooks/useJobStream';
@@ -54,10 +55,35 @@ export function ImportLogStream({ logs }: ImportLogStreamProps) {
 
   if (logs.length === 0) {
     return (
-      <Paper sx={{ p: 3 }}>
-        <Typography color="text.secondary" align="center">
-          No log entries yet
-        </Typography>
+      <Paper sx={{ p: 2 }}>
+        <Box sx={{ mb: 2 }}>
+          <Typography variant="h6">Import Log</Typography>
+        </Box>
+        <Box
+          sx={{
+            height: 200,
+            bgcolor: 'grey.900',
+            color: 'grey.100',
+            p: 2,
+            borderRadius: 1,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 2,
+          }}
+        >
+          <CircularProgress size={24} sx={{ color: 'grey.500' }} />
+          <Typography
+            sx={{
+              color: 'grey.500',
+              fontFamily: 'monospace',
+              fontSize: '0.875rem',
+            }}
+          >
+            Waiting for log output...
+          </Typography>
+        </Box>
       </Paper>
     );
   }
