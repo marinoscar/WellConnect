@@ -7,7 +7,8 @@
       "Bash(fi)",
       "Bash(docker compose:*)",
       "Bash(docker network prune:*)",
-      "Bash(docker ps:*)"
+      "Bash(docker ps:*)",
+      "Bash(docker exec:*)"
     ]
   }
 }
