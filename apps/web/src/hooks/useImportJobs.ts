@@ -42,7 +42,7 @@ export function useImportJobs(): UseImportJobsResult {
       const url = `/imports/jobs${queryString ? `?${queryString}` : ''}`;
 
       const response = await api.get<ListJobsResponse>(url);
-      setJobs(response.data);
+      setJobs(response.jobs);
       setTotal(response.total);
       setPage(response.page);
       setLimit(response.limit);

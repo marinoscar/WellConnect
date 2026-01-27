@@ -48,7 +48,7 @@ export interface ImportHandlerDetail extends ImportHandler {
 }
 
 export interface ListJobsResponse {
-  data: ImportJob[];
+  jobs: ImportJob[];
   total: number;
   page: number;
   limit: number;
