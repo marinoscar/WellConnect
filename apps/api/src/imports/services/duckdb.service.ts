@@ -89,8 +89,8 @@ export class DuckDbService implements OnModuleDestroy {
         return BigInt(0);
       }
 
-      // Calculate number of chunks
-      const chunkCount = Math.ceil(totalRows / chunkSizeRows);
+      // Calculate number of chunks (convert BigInt to Number for Math.ceil)
+      const chunkCount = Math.ceil(Number(totalRows) / chunkSizeRows);
       this.logger.log(`Loading in ${chunkCount} chunk(s) of ${chunkSizeRows} rows each`);
 
       // Split schema and table name
