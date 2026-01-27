@@ -61,7 +61,8 @@ POST /api/imports/jobs
 }
 
 # Stream real-time progress (SSE)
-GET /api/imports/jobs/:id/stream
+# Note: EventSource cannot set Authorization header, use ?token=<jwt> query param
+GET /api/imports/jobs/:id/stream?token=<jwt_token>
 
 # Retry a failed job
 POST /api/imports/jobs/:id/retry
@@ -562,9 +563,14 @@ GET /api/imports/jobs/:id
 #### Stream Progress (SSE)
 
 ```http
-GET /api/imports/jobs/:id/stream
+GET /api/imports/jobs/:id/stream?token=<jwt_token>
 Accept: text/event-stream
 ```
+
+**Authentication:**
+Since the EventSource API cannot set custom headers, authentication can be provided via:
+1. Authorization header (preferred): `Authorization: Bearer <jwt_token>`
+2. Query parameter (fallback): `?token=<jwt_token>`
 
 **Stream Format:**
 ```
