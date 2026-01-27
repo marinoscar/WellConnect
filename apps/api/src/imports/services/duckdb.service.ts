@@ -300,7 +300,7 @@ export class DuckDbService implements OnModuleDestroy {
         const insertSql = `
           INSERT INTO pg.${schema}.${table} (${insertColumns})
           SELECT
-            ${runId}::BIGINT as run_id,
+            ${runId.toString()}::BIGINT as run_id,
             ${selectColumns},
             ${hashExpression} as row_hash
           FROM staging
