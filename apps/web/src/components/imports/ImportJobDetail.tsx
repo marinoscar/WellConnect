@@ -118,25 +118,28 @@ export function ImportJobDetail({
   // Use streamState only to enhance with real-time progress data
   const getPhaseStatus = (phase: string): 'pending' | 'running' | 'completed' => {
     const phaseIndex = PHASE_ORDER.indexOf(phase);
-    const currentPhaseIndex = PHASE_ORDER.indexOf(job.status);
 
-    // If job is completed/failed/cancelled, all phases before failure are completed
+    // If job is completed, all phases are completed
     if (job.status === 'completed') {
       return 'completed';
     }
+
+    // If job is failed/cancelled, use currentPhase to determine which phase failed
     if (job.status === 'failed' || job.status === 'cancelled') {
-      // Use currentPhase from job to determine which phase failed
       const failedPhaseIndex = job.currentPhase
         ? PHASE_ORDER.indexOf(job.currentPhase)
-        : currentPhaseIndex;
+        : PHASE_ORDER.indexOf(job.status);
       if (phaseIndex < failedPhaseIndex) return 'completed';
       if (phaseIndex === failedPhaseIndex) return 'running'; // Show as running (was in progress when failed)
       return 'pending';
     }
 
-    // For running jobs, use database status as source of truth
+    // For running jobs, use real-time streamState.currentPhase if available
+    const currentPhase = streamState?.currentPhase || job.status;
+    const currentPhaseIndex = PHASE_ORDER.indexOf(currentPhase);
+
     if (currentPhaseIndex === -1 || phaseIndex === -1) {
-      // If job.status doesn't match phase order (e.g., 'pending'), check if we have stream data
+      // If current phase doesn't match phase order (e.g., 'pending'), check stream data
       if (streamState?.phases.has(phase)) {
         return streamState.phases.get(phase)!.status;
       }
