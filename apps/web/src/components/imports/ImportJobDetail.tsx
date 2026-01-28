@@ -55,6 +55,23 @@ const RUNNING_STATUSES: ImportJobStatus[] = [
 
 const PHASE_ORDER = ['downloading', 'extracting', 'loading', 'cleanup'];
 
+// Map backend phase names to frontend phase names
+const PHASE_NAME_MAP: Record<string, string> = {
+  download: 'downloading',
+  extract: 'extracting',
+  load: 'loading',
+  cleanup: 'cleanup',
+  // Also map the status values which match frontend names
+  downloading: 'downloading',
+  extracting: 'extracting',
+  loading: 'loading',
+};
+
+const normalizePhase = (phase: string | null | undefined): string | null => {
+  if (!phase) return null;
+  return PHASE_NAME_MAP[phase] || phase;
+};
+
 export function ImportJobDetail({
   job,
   streamState,
@@ -126,8 +143,9 @@ export function ImportJobDetail({
 
     // If job is failed/cancelled, use currentPhase to determine which phase failed
     if (job.status === 'failed' || job.status === 'cancelled') {
-      const failedPhaseIndex = job.currentPhase
-        ? PHASE_ORDER.indexOf(job.currentPhase)
+      const normalizedJobPhase = normalizePhase(job.currentPhase);
+      const failedPhaseIndex = normalizedJobPhase
+        ? PHASE_ORDER.indexOf(normalizedJobPhase)
         : PHASE_ORDER.indexOf(job.status);
       if (phaseIndex < failedPhaseIndex) return 'completed';
       if (phaseIndex === failedPhaseIndex) return 'running'; // Show as running (was in progress when failed)
@@ -135,13 +153,20 @@ export function ImportJobDetail({
     }
 
     // For running jobs, use real-time streamState.currentPhase if available
-    const currentPhase = streamState?.currentPhase || job.status;
+    // Normalize the phase name since backend uses 'download' but frontend uses 'downloading'
+    const normalizedStreamPhase = normalizePhase(streamState?.currentPhase);
+    const currentPhase = normalizedStreamPhase || job.status;
     const currentPhaseIndex = PHASE_ORDER.indexOf(currentPhase);
 
     if (currentPhaseIndex === -1 || phaseIndex === -1) {
       // If current phase doesn't match phase order (e.g., 'pending'), check stream data
+      // Try both frontend and backend phase names in the phases map
+      const backendPhase = Object.entries(PHASE_NAME_MAP).find(([, v]) => v === phase)?.[0];
       if (streamState?.phases.has(phase)) {
         return streamState.phases.get(phase)!.status;
+      }
+      if (backendPhase && streamState?.phases.has(backendPhase)) {
+        return streamState.phases.get(backendPhase)!.status;
       }
       return 'pending';
     }
@@ -152,8 +177,13 @@ export function ImportJobDetail({
   };
 
   const getPhaseProgress = (phase: string): number => {
+    // Try both frontend and backend phase names in the phases map
     if (streamState?.phases.has(phase)) {
       return streamState.phases.get(phase)!.progress;
+    }
+    const backendPhase = Object.entries(PHASE_NAME_MAP).find(([, v]) => v === phase)?.[0];
+    if (backendPhase && streamState?.phases.has(backendPhase)) {
+      return streamState.phases.get(backendPhase)!.progress;
     }
 
     const status = getPhaseStatus(phase);
