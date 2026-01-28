@@ -161,7 +161,10 @@ export class PlaywrightDownloadPhase implements ImportPhase {
         if (progress > lastProgress) {
           lastProgress = progress;
           const mbDownloaded = (downloadedBytes / (1024 * 1024)).toFixed(1);
-          this.emitProgress(emitter, job.id, 'download', progress, `Downloaded ${mbDownloaded} MB`);
+          // Use setImmediate to yield to event loop, allowing SSE events to flush
+          setImmediate(() => {
+            this.emitProgress(emitter, job.id, 'download', progress, `Downloaded ${mbDownloaded} MB`);
+          });
         }
       });
 
