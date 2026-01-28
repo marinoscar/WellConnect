@@ -315,12 +315,12 @@ describe('Imports (Integration)', () => {
         .set(authHeader(admin.accessToken))
         .expect(200);
 
-      expect(response.body).toHaveProperty('data');
-      expect(response.body).toHaveProperty('total', 1);
-      expect(response.body).toHaveProperty('page', 1);
-      expect(response.body).toHaveProperty('limit', 20);
-      expect(Array.isArray(response.body.data)).toBe(true);
-      expect(response.body.data).toHaveLength(1);
+      expect(response.body.data).toHaveProperty('jobs');
+      expect(response.body.data).toHaveProperty('total', 1);
+      expect(response.body.data).toHaveProperty('page', 1);
+      expect(response.body.data).toHaveProperty('limit', 20);
+      expect(Array.isArray(response.body.data.jobs)).toBe(true);
+      expect(response.body.data.jobs).toHaveLength(1);
     });
 
     it('should support pagination parameters', async () => {
@@ -334,8 +334,8 @@ describe('Imports (Integration)', () => {
         .set(authHeader(admin.accessToken))
         .expect(200);
 
-      expect(response.body).toHaveProperty('page', 2);
-      expect(response.body).toHaveProperty('limit', 20);
+      expect(response.body.data).toHaveProperty('page', 2);
+      expect(response.body.data).toHaveProperty('limit', 20);
     });
 
     describe('pagination parameters', () => {
@@ -351,8 +351,8 @@ describe('Imports (Integration)', () => {
           .set(authHeader(admin.accessToken))
           .expect(200);
 
-        expect(response.body.page).toBe(1);
-        expect(response.body.limit).toBe(10);
+        expect(response.body.data.page).toBe(1);
+        expect(response.body.data.limit).toBe(10);
 
         // Verify Prisma was called with correct skip/take values
         expect(prismaMock.importJob.findMany).toHaveBeenCalledWith(
@@ -412,8 +412,8 @@ describe('Imports (Integration)', () => {
           .set(authHeader(admin.accessToken))
           .expect(200);
 
-        expect(response.body.page).toBe(1);
-        expect(response.body.limit).toBe(20);
+        expect(response.body.data.page).toBe(1);
+        expect(response.body.data.limit).toBe(20);
 
         expect(prismaMock.importJob.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -500,7 +500,7 @@ describe('Imports (Integration)', () => {
           .set(authHeader(admin.accessToken))
           .expect(200);
 
-        expect(response.body.limit).toBe(100);
+        expect(response.body.data.limit).toBe(100);
 
         expect(prismaMock.importJob.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
