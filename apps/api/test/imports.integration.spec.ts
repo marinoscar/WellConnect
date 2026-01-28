@@ -652,7 +652,7 @@ describe('Imports (Integration)', () => {
         .expect(403);
     });
 
-    it('should retry failed job', async () => {
+    it('should retry failed job by resuming existing job', async () => {
       const admin = await createMockAdminUser(context);
       const failedJob: ImportJob = {
         id: 'failed-job',
@@ -679,38 +679,24 @@ describe('Imports (Integration)', () => {
         completedAt: new Date(),
       };
 
-      const newJob: ImportJob = {
-        id: 'new-job',
-        handlerType: 'texas-rrc-pdq',
-        config: failedJob.config,
+      const updatedJob: ImportJob = {
+        ...failedJob,
         status: 'pending' as ImportJobStatus,
-        currentPhase: null,
-        metadata: {},
-        totalRows: BigInt(0),
-        processedRows: BigInt(0),
-        runId: null,
-        createdById: admin.id,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        currentFile: null,
-        totalFiles: 0,
-        processedFiles: 0,
-        downloadPath: null,
-        startedAt: null,
         completedAt: null,
+        metadata: { retryCount: 1 },
       };
 
       prismaMock.importJob.findUnique.mockResolvedValue(failedJob as any);
       prismaMock.importJob.findFirst.mockResolvedValue(null); // No running jobs
-      prismaMock.importJob.create.mockResolvedValue(newJob as any);
-      prismaMock.importJob.update.mockResolvedValue({} as any);
+      prismaMock.importJob.update.mockResolvedValue(updatedJob as any);
 
       const response = await request(context.app.getHttpServer())
         .post('/api/imports/jobs/failed-job/retry')
         .set(authHeader(admin.accessToken))
         .expect(201);
 
-      expect(response.body.data).toHaveProperty('id', 'new-job');
+      // Retry now resumes the existing job instead of creating a new one
+      expect(response.body.data).toHaveProperty('id', 'failed-job');
       expect(response.body.data).toHaveProperty('status', 'pending');
     });
 

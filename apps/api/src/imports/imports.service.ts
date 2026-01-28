@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException, BadRequestException } from '@nes
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PrismaService } from '../prisma/prisma.service';
 import { ImportHandlerRegistry } from './handlers/import-handler.registry';
+import { ImportJobCheckpoint } from './handlers/import-phase.interface';
 import { ImportProcessingService } from './processing';
 import { CreateImportJobDto, ListImportJobsDto, ImportJobResponseDto } from './dto';
 import { ImportJob, ImportJobStatus, User } from '@prisma/client';
@@ -141,7 +142,7 @@ export class ImportsService {
   }
 
   /**
-   * Retry a failed job - creates new job with same config
+   * Retry a failed job - resumes from checkpoint if available
    */
   async retryJob(id: string, user: User): Promise<ImportJob> {
     const job = await this.getJob(id);
@@ -153,39 +154,52 @@ export class ImportsService {
       );
     }
 
-    // Create a new job with same configuration
-    const newJob = await this.createJob(
-      {
-        handlerType: job.handlerType,
-        config: job.config as Record<string, unknown>,
-      },
-      user,
-    );
-
-    // Link the retry to original job
-    await this.prisma.importJob.update({
-      where: { id: newJob.id },
-      data: {
-        metadata: {
-          ...(newJob.metadata as object || {}),
-          retriedFromJobId: id,
-        },
+    // Check for existing running jobs (prevent concurrent imports)
+    const runningJob = await this.prisma.importJob.findFirst({
+      where: {
+        status: { in: ['pending', 'downloading', 'extracting', 'loading'] },
       },
     });
+    if (runningJob) {
+      throw new BadRequestException('Another import job is already running. Please wait for it to complete.');
+    }
 
-    // Update original job metadata
-    await this.prisma.importJob.update({
+    // Check if checkpoint exists for resume capability
+    const metadata = (job.metadata as Record<string, unknown>) || {};
+    const checkpoint = metadata.checkpoint as ImportJobCheckpoint | undefined;
+    const canResume = Boolean(checkpoint && checkpoint.lastCompletedPhaseIndex >= 0);
+
+    // Update job to pending state for retry
+    const retryCount = ((metadata.retryCount as number) || 0) + 1;
+    const updatedJob = await this.prisma.importJob.update({
       where: { id },
       data: {
+        status: 'pending',
+        completedAt: null,
         metadata: {
-          ...(job.metadata as object || {}),
-          retriedAsJobId: newJob.id,
+          ...metadata,
+          retryCount,
+          lastRetryAt: new Date().toISOString(),
+          lastRetryBy: user.id,
+          // Clear error fields from previous failure
+          error: undefined,
+          errorStack: undefined,
+          failedPhase: undefined,
         },
       },
+      include: { createdBy: { select: { id: true, email: true, displayName: true } } },
     });
 
-    this.logger.log(`Job ${id} retried as new job ${newJob.id}`);
-    return newJob;
+    this.logger.log(`Retrying job ${id} (attempt ${retryCount}, resume from checkpoint: ${canResume})`);
+
+    // Start processing asynchronously with resume flag
+    setImmediate(() => {
+      this.processingService.processJob(id, canResume).catch(error => {
+        this.logger.error(`Failed to process job ${id}: ${error.message}`);
+      });
+    });
+
+    return updatedJob;
   }
 
   /**

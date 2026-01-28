@@ -504,108 +504,123 @@ describe('ImportsService', () => {
   });
 
   describe('retryJob', () => {
-    it('should retry failed job', async () => {
-      const failedJob: ImportJob = {
+    it('should retry failed job by resuming existing job', async () => {
+      const failedJob = createMockJob({
         id: 'failed-job',
-        handlerType: 'test-handler',
-        config: { testField: 'custom-value' },
         status: 'failed' as ImportJobStatus,
         currentPhase: 'loading',
         metadata: { error: 'Something went wrong' },
-        totalRows: BigInt(50),
-        processedRows: BigInt(25),
-        runId: BigInt(1),
-        createdById: mockUser.id,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        currentFile: null,
-        totalFiles: 0,
-        processedFiles: 0,
-        downloadPath: null,
-        startedAt: new Date(),
         completedAt: new Date(),
-      };
+      });
 
-      const newJob: ImportJob = {
-        id: 'new-job',
-        handlerType: 'test-handler',
-        config: { testField: 'custom-value' },
+      const updatedJob = createMockJob({
+        ...failedJob,
         status: 'pending' as ImportJobStatus,
-        currentPhase: null,
-        metadata: {},
-        totalRows: BigInt(0),
-        processedRows: BigInt(0),
-        runId: null,
-        createdById: mockUser.id,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        currentFile: null,
-        totalFiles: 0,
-        processedFiles: 0,
-        downloadPath: null,
-        startedAt: null,
         completedAt: null,
-      };
+        metadata: { retryCount: 1, lastRetryAt: expect.any(String), lastRetryBy: mockUser.id },
+      });
 
-      const handler = createMockHandler('test-handler');
       mockPrisma.importJob.findUnique.mockResolvedValue(failedJob as any);
-      mockHandlerRegistry.get.mockReturnValue(handler);
       mockPrisma.importJob.findFirst.mockResolvedValue(null); // No running jobs
-      mockPrisma.importJob.create.mockResolvedValue(newJob as any);
-      mockPrisma.importJob.update.mockResolvedValue({} as any);
+      mockPrisma.importJob.update.mockResolvedValue(updatedJob as any);
 
       const result = await service.retryJob('failed-job', mockUser);
 
-      expect(result.id).toBe('new-job');
-      expect(mockPrisma.importJob.create).toHaveBeenCalledWith({
-        data: {
-          handlerType: 'test-handler',
-          config: { testField: 'custom-value' },
-          createdById: mockUser.id,
-        },
-      });
-
-      // Verify linking metadata
-      expect(mockPrisma.importJob.update).toHaveBeenCalledWith({
-        where: { id: 'new-job' },
-        data: {
-          metadata: expect.objectContaining({
-            retriedFromJobId: 'failed-job',
-          }),
-        },
-      });
-
+      expect(result.id).toBe('failed-job'); // Same job ID, not a new job
+      expect(result.status).toBe('pending');
       expect(mockPrisma.importJob.update).toHaveBeenCalledWith({
         where: { id: 'failed-job' },
         data: {
+          status: 'pending',
+          completedAt: null,
           metadata: expect.objectContaining({
-            retriedAsJobId: 'new-job',
+            retryCount: 1,
+            lastRetryAt: expect.any(String),
+            lastRetryBy: mockUser.id,
           }),
         },
+        include: { createdBy: { select: { id: true, email: true, displayName: true } } },
+      });
+    });
+
+    it('should call processJob with resume=true when checkpoint exists', async () => {
+      const checkpoint = {
+        lastCompletedPhaseIndex: 0,
+        lastCompletedPhaseName: 'download',
+        checkpointedAt: new Date().toISOString(),
+        phaseResults: {
+          download: { completedAt: new Date().toISOString(), data: {} },
+        },
+      };
+      const failedJob = createMockJob({
+        id: 'failed-job',
+        status: 'failed' as ImportJobStatus,
+        metadata: { checkpoint },
+        completedAt: new Date(),
+      });
+
+      mockPrisma.importJob.findUnique.mockResolvedValue(failedJob as any);
+      mockPrisma.importJob.findFirst.mockResolvedValue(null);
+      mockPrisma.importJob.update.mockResolvedValue(failedJob as any);
+
+      await service.retryJob('failed-job', mockUser);
+
+      // Wait for setImmediate to execute
+      await new Promise(resolve => setImmediate(resolve));
+
+      expect(mockProcessingService.processJob).toHaveBeenCalledWith('failed-job', true);
+    });
+
+    it('should call processJob with resume=false when no checkpoint exists', async () => {
+      const failedJob = createMockJob({
+        id: 'failed-job',
+        status: 'failed' as ImportJobStatus,
+        metadata: {},
+        completedAt: new Date(),
+      });
+
+      mockPrisma.importJob.findUnique.mockResolvedValue(failedJob as any);
+      mockPrisma.importJob.findFirst.mockResolvedValue(null);
+      mockPrisma.importJob.update.mockResolvedValue(failedJob as any);
+
+      await service.retryJob('failed-job', mockUser);
+
+      // Wait for setImmediate to execute
+      await new Promise(resolve => setImmediate(resolve));
+
+      expect(mockProcessingService.processJob).toHaveBeenCalledWith('failed-job', false);
+    });
+
+    it('should increment retry count on each retry', async () => {
+      const failedJob = createMockJob({
+        id: 'failed-job',
+        status: 'failed' as ImportJobStatus,
+        metadata: { retryCount: 2 },
+        completedAt: new Date(),
+      });
+
+      mockPrisma.importJob.findUnique.mockResolvedValue(failedJob as any);
+      mockPrisma.importJob.findFirst.mockResolvedValue(null);
+      mockPrisma.importJob.update.mockResolvedValue(failedJob as any);
+
+      await service.retryJob('failed-job', mockUser);
+
+      expect(mockPrisma.importJob.update).toHaveBeenCalledWith({
+        where: { id: 'failed-job' },
+        data: expect.objectContaining({
+          metadata: expect.objectContaining({
+            retryCount: 3,
+          }),
+        }),
+        include: { createdBy: { select: { id: true, email: true, displayName: true } } },
       });
     });
 
     it('should reject retry for non-retryable statuses', async () => {
-      const completedJob: ImportJob = {
+      const completedJob = createMockJob({
         id: 'job-1',
-        handlerType: 'test-handler',
-        config: {},
         status: 'completed' as ImportJobStatus,
-        currentPhase: null,
-        metadata: {},
-        totalRows: BigInt(100),
-        processedRows: BigInt(100),
-        runId: BigInt(1),
-        createdById: mockUser.id,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        currentFile: null,
-        totalFiles: 0,
-        processedFiles: 0,
-        downloadPath: null,
-        startedAt: new Date(),
-        completedAt: new Date(),
-      };
+      });
 
       mockPrisma.importJob.findUnique.mockResolvedValue(completedJob as any);
 
@@ -616,62 +631,50 @@ describe('ImportsService', () => {
         'Cannot retry job in status: completed'
       );
 
-      expect(mockPrisma.importJob.create).not.toHaveBeenCalled();
+      expect(mockPrisma.importJob.update).not.toHaveBeenCalled();
+    });
+
+    it('should reject retry when another job is running', async () => {
+      const failedJob = createMockJob({
+        id: 'failed-job',
+        status: 'failed' as ImportJobStatus,
+      });
+      const runningJob = createMockJob({
+        id: 'running-job',
+        status: 'downloading' as ImportJobStatus,
+      });
+
+      mockPrisma.importJob.findUnique.mockResolvedValue(failedJob as any);
+      mockPrisma.importJob.findFirst.mockResolvedValue(runningJob as any);
+
+      await expect(service.retryJob('failed-job', mockUser)).rejects.toThrow(
+        BadRequestException
+      );
+      await expect(service.retryJob('failed-job', mockUser)).rejects.toThrow(
+        'Another import job is already running'
+      );
     });
 
     it('should retry cancelled job', async () => {
-      const cancelledJob: ImportJob = {
+      const cancelledJob = createMockJob({
         id: 'cancelled-job',
-        handlerType: 'test-handler',
-        config: {},
         status: 'cancelled' as ImportJobStatus,
         currentPhase: 'download',
-        metadata: {},
-        totalRows: BigInt(0),
-        processedRows: BigInt(0),
-        runId: null,
-        createdById: mockUser.id,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        currentFile: null,
-        totalFiles: 0,
-        processedFiles: 0,
-        downloadPath: null,
-        startedAt: new Date(),
         completedAt: new Date(),
-      };
+      });
 
-      const newJob: ImportJob = {
-        id: 'new-job',
-        handlerType: 'test-handler',
-        config: {},
-        status: 'pending' as ImportJobStatus,
-        currentPhase: null,
-        metadata: {},
-        totalRows: BigInt(0),
-        processedRows: BigInt(0),
-        runId: null,
-        createdById: mockUser.id,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        currentFile: null,
-        totalFiles: 0,
-        processedFiles: 0,
-        downloadPath: null,
-        startedAt: null,
-        completedAt: null,
-      };
-
-      const handler = createMockHandler('test-handler');
       mockPrisma.importJob.findUnique.mockResolvedValue(cancelledJob as any);
-      mockHandlerRegistry.get.mockReturnValue(handler);
       mockPrisma.importJob.findFirst.mockResolvedValue(null);
-      mockPrisma.importJob.create.mockResolvedValue(newJob as any);
-      mockPrisma.importJob.update.mockResolvedValue({} as any);
+      mockPrisma.importJob.update.mockResolvedValue({
+        ...cancelledJob,
+        status: 'pending',
+        completedAt: null,
+      } as any);
 
       const result = await service.retryJob('cancelled-job', mockUser);
 
-      expect(result.id).toBe('new-job');
+      expect(result.id).toBe('cancelled-job');
+      expect(result.status).toBe('pending');
     });
   });
 

@@ -5,7 +5,12 @@ import * as path from 'path';
 import * as os from 'os';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ImportHandlerRegistry } from '../handlers/import-handler.registry';
-import { ImportPhaseContext, ImportPhaseResult } from '../handlers/import-phase.interface';
+import {
+  ImportPhaseContext,
+  ImportPhaseResult,
+  ImportJobCheckpoint,
+  ImportCheckpointFileState,
+} from '../handlers/import-phase.interface';
 import { ImportJob, ImportJobStatus } from '@prisma/client';
 import { IMPORT_EVENTS } from '../events';
 
@@ -25,8 +30,10 @@ export class ImportProcessingService {
 
   /**
    * Start processing an import job
+   * @param jobId The job ID to process
+   * @param resumeFromCheckpoint If true, attempt to resume from last checkpoint
    */
-  async processJob(jobId: string): Promise<void> {
+  async processJob(jobId: string, resumeFromCheckpoint = false): Promise<void> {
     const job = await this.prisma.importJob.findUnique({ where: { id: jobId } });
     if (!job) {
       throw new Error(`Job ${jobId} not found`);
@@ -45,10 +52,43 @@ export class ImportProcessingService {
     const workDir = path.join(this.baseWorkDir, jobId);
     fs.mkdirSync(workDir, { recursive: true });
 
-    this.logger.log(`Starting job ${jobId} with handler ${job.handlerType}`);
+    // Determine starting phase based on checkpoint
+    let startPhaseIndex = 0;
+    let previousResult: ImportPhaseResult | undefined;
 
-    // Update job status to first phase
-    await this.updateJobStatus(jobId, this.phaseNameToStatus(handler.phases[0].name));
+    if (resumeFromCheckpoint) {
+      const metadata = job.metadata as Record<string, unknown> | null;
+      const checkpoint = metadata?.checkpoint as ImportJobCheckpoint | undefined;
+
+      if (checkpoint && checkpoint.lastCompletedPhaseIndex >= 0) {
+        // Validate checkpoint files still exist
+        const validation = this.validateCheckpointFiles(checkpoint);
+
+        if (validation.valid) {
+          startPhaseIndex = checkpoint.lastCompletedPhaseIndex + 1;
+          // Rebuild previousResult from checkpoint
+          const lastPhaseName = checkpoint.lastCompletedPhaseName;
+          const lastPhaseResult = checkpoint.phaseResults[lastPhaseName];
+          if (lastPhaseResult) {
+            previousResult = {
+              success: true,
+              data: lastPhaseResult.data,
+            };
+          }
+          this.logger.log(
+            `Resuming job ${jobId} from phase index ${startPhaseIndex} (${handler.phases[startPhaseIndex]?.name})`,
+          );
+        } else {
+          this.logger.warn(`Checkpoint validation failed: ${validation.reason}`);
+          this.logger.log(`Falling back to start from beginning for job ${jobId}`);
+        }
+      }
+    }
+
+    this.logger.log(`Starting job ${jobId} with handler ${job.handlerType} at phase index ${startPhaseIndex}`);
+
+    // Update job status to current phase
+    await this.updateJobStatus(jobId, this.phaseNameToStatus(handler.phases[startPhaseIndex].name));
 
     const context: ImportPhaseContext = {
       job,
@@ -57,11 +97,11 @@ export class ImportProcessingService {
       config: job.config as Record<string, unknown>,
     };
 
-    let previousResult: ImportPhaseResult | undefined;
-    let currentPhaseIndex = 0;
+    let currentPhaseIndex = startPhaseIndex;
 
     try {
-      for (const phase of handler.phases) {
+      for (let i = startPhaseIndex; i < handler.phases.length; i++) {
+        const phase = handler.phases[i];
         // Check if job was cancelled before starting phase
         if (await checkCancelled()) {
           this.logger.log(`Job ${jobId} was cancelled before phase ${phase.name}`);
@@ -73,7 +113,7 @@ export class ImportProcessingService {
           return;
         }
 
-        currentPhaseIndex++;
+        currentPhaseIndex = i;
         await this.updateJobPhase(jobId, phase.name);
 
         this.logger.log(`Executing phase: ${phase.name} for job ${jobId}`);
@@ -90,6 +130,9 @@ export class ImportProcessingService {
           phase: phase.name,
           result: previousResult
         });
+
+        // Save checkpoint after successful phase completion
+        await this.saveCheckpoint(jobId, i, phase.name, previousResult);
 
         // Check if job was cancelled during phase
         if (await checkCancelled()) {
@@ -132,7 +175,7 @@ export class ImportProcessingService {
             ...(job.metadata as object || {}),
             error: err.message,
             errorStack: err.stack,
-            failedPhase: handler.phases[currentPhaseIndex - 1]?.name,
+            failedPhase: handler.phases[currentPhaseIndex]?.name,
           },
         },
       });
@@ -144,8 +187,133 @@ export class ImportProcessingService {
       });
 
       // Attempt rollback
-      await this.rollbackPhases(context, handler.phases, currentPhaseIndex - 1);
+      await this.rollbackPhases(context, handler.phases, currentPhaseIndex);
     }
+  }
+
+  /**
+   * Save checkpoint after a phase completes successfully
+   */
+  private async saveCheckpoint(
+    jobId: string,
+    phaseIndex: number,
+    phaseName: string,
+    result: ImportPhaseResult,
+  ): Promise<void> {
+    const job = await this.prisma.importJob.findUnique({ where: { id: jobId } });
+    if (!job) {
+      return;
+    }
+
+    const existingMetadata = (job.metadata as Record<string, unknown>) || {};
+    const existingCheckpoint = (existingMetadata.checkpoint as ImportJobCheckpoint) || {
+      lastCompletedPhaseIndex: -1,
+      lastCompletedPhaseName: '',
+      checkpointedAt: '',
+      phaseResults: {},
+    };
+
+    // Build file state for verification on resume
+    const fileState = this.buildFileState(result, phaseName, existingCheckpoint.fileState);
+
+    const checkpoint: ImportJobCheckpoint = {
+      lastCompletedPhaseIndex: phaseIndex,
+      lastCompletedPhaseName: phaseName,
+      checkpointedAt: new Date().toISOString(),
+      phaseResults: {
+        ...existingCheckpoint.phaseResults,
+        [phaseName]: {
+          completedAt: new Date().toISOString(),
+          data: result.data || {},
+        },
+      },
+      fileState,
+    };
+
+    const updatedMetadata = {
+      ...existingMetadata,
+      checkpoint,
+    };
+
+    await this.prisma.importJob.update({
+      where: { id: jobId },
+      data: {
+        metadata: updatedMetadata as object,
+      },
+    });
+
+    this.logger.log(`Saved checkpoint for job ${jobId} after phase ${phaseName} (index ${phaseIndex})`);
+  }
+
+  /**
+   * Build file state for checkpoint validation
+   */
+  private buildFileState(
+    result: ImportPhaseResult,
+    phaseName: string,
+    existingFileState?: ImportCheckpointFileState,
+  ): ImportCheckpointFileState {
+    const fileState: ImportCheckpointFileState = { ...existingFileState };
+
+    if (phaseName === 'download' && result.data?.downloadPath) {
+      const downloadPath = result.data.downloadPath as string;
+      fileState.downloadPath = downloadPath;
+      if (fs.existsSync(downloadPath)) {
+        const stats = fs.statSync(downloadPath);
+        fileState.downloadFileSize = stats.size;
+      }
+    }
+
+    if (phaseName === 'extract' && result.data?.extractDir) {
+      fileState.extractDir = result.data.extractDir as string;
+      fileState.extractedFiles = result.data.extractedFiles as string[];
+      fileState.extractedFilesCount = (result.data.extractedFiles as string[])?.length || 0;
+    }
+
+    return fileState;
+  }
+
+  /**
+   * Validate that checkpoint files still exist for resume
+   */
+  private validateCheckpointFiles(
+    checkpoint: ImportJobCheckpoint,
+  ): { valid: boolean; reason?: string } {
+    const fileState = checkpoint.fileState;
+    if (!fileState) {
+      return { valid: true }; // No files to validate
+    }
+
+    // Validate download file if we're resuming after download phase
+    if (checkpoint.lastCompletedPhaseName === 'download' && fileState.downloadPath) {
+      if (!fs.existsSync(fileState.downloadPath)) {
+        return { valid: false, reason: `Download file not found: ${fileState.downloadPath}` };
+      }
+      if (fileState.downloadFileSize) {
+        const stats = fs.statSync(fileState.downloadPath);
+        if (stats.size !== fileState.downloadFileSize) {
+          return {
+            valid: false,
+            reason: `Download file size mismatch: expected ${fileState.downloadFileSize}, got ${stats.size}`,
+          };
+        }
+      }
+    }
+
+    // Validate extracted files if we're resuming after extract phase
+    if (checkpoint.lastCompletedPhaseName === 'extract' && fileState.extractDir) {
+      if (!fs.existsSync(fileState.extractDir)) {
+        return { valid: false, reason: `Extract directory not found: ${fileState.extractDir}` };
+      }
+      const extractedFiles = fileState.extractedFiles || [];
+      for (const file of extractedFiles) {
+        if (!fs.existsSync(file)) {
+          return { valid: false, reason: `Extracted file not found: ${file}` };
+        }
+      }
+    }
+
+    return { valid: true };
   }
 
   private async rollbackPhases(

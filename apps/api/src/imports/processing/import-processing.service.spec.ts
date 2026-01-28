@@ -6,7 +6,7 @@ import { ImportHandlerRegistry } from '../handlers/import-handler.registry';
 import { createMockPrismaService, MockPrismaService } from '../../../test/mocks/prisma.mock';
 import { ImportJob, ImportJobStatus } from '@prisma/client';
 import { ImportHandler } from '../handlers/import-handler.interface';
-import { ImportPhase, ImportPhaseContext, ImportPhaseResult } from '../handlers/import-phase.interface';
+import { ImportPhase, ImportPhaseContext, ImportPhaseResult, ImportJobCheckpoint } from '../handlers/import-phase.interface';
 import { IMPORT_EVENTS } from '../events/import-events';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -390,12 +390,13 @@ describe('ImportProcessingService', () => {
       const extractPhase = createMockPhase('extract');
       const handler = createMockHandler([downloadPhase, extractPhase]);
 
-      // Mock findUnique to return cancelled status before second phase
+      // Mock findUnique sequence (includes saveCheckpoint fetch after each phase)
       mockPrisma.importJob.findUnique
         .mockResolvedValueOnce(mockJob as any) // Initial fetch
-        .mockResolvedValueOnce({ ...mockJob, status: 'downloading' } as any) // Before download phase
-        .mockResolvedValueOnce({ ...mockJob, status: 'downloading' } as any) // After download phase
-        .mockResolvedValueOnce({ ...mockJob, status: 'cancelled' } as any); // Before extract phase (cancelled)
+        .mockResolvedValueOnce({ ...mockJob, status: 'downloading' } as any) // checkCancelled before download
+        .mockResolvedValueOnce({ ...mockJob, status: 'downloading' } as any) // saveCheckpoint fetch
+        .mockResolvedValueOnce({ ...mockJob, status: 'downloading' } as any) // checkCancelled after download
+        .mockResolvedValueOnce({ ...mockJob, status: 'cancelled' } as any); // checkCancelled before extract (cancelled)
 
       mockPrisma.importJob.update.mockResolvedValue({} as any);
       mockHandlerRegistry.getOrThrow.mockReturnValue(handler);
@@ -421,11 +422,12 @@ describe('ImportProcessingService', () => {
       const downloadPhase = createMockPhase('download', true, rollbackFn);
       const handler = createMockHandler([downloadPhase]);
 
-      // Mock findUnique to return cancelled status after phase execution
+      // Mock findUnique sequence (includes saveCheckpoint fetch after phase)
       mockPrisma.importJob.findUnique
         .mockResolvedValueOnce(mockJob as any) // Initial fetch
-        .mockResolvedValueOnce({ ...mockJob, status: 'downloading' } as any) // Before download
-        .mockResolvedValueOnce({ ...mockJob, status: 'cancelled' } as any); // After download (cancelled)
+        .mockResolvedValueOnce({ ...mockJob, status: 'downloading' } as any) // checkCancelled before download
+        .mockResolvedValueOnce({ ...mockJob, status: 'downloading' } as any) // saveCheckpoint fetch
+        .mockResolvedValueOnce({ ...mockJob, status: 'cancelled' } as any); // checkCancelled after download (cancelled)
 
       mockPrisma.importJob.update.mockResolvedValue({} as any);
       mockHandlerRegistry.getOrThrow.mockReturnValue(handler);
@@ -531,6 +533,184 @@ describe('ImportProcessingService', () => {
           }),
         },
       });
+    });
+
+    it('should save checkpoint after each successful phase', async () => {
+      const mockJob = createMockJob({ id: 'job-1', metadata: {} });
+      const downloadPhase = createMockPhase('download');
+      (downloadPhase.execute as jest.Mock).mockResolvedValue({
+        success: true,
+        message: 'download completed',
+        data: { downloadPath: '/tmp/test.zip', fileSize: 1000 },
+      });
+      const extractPhase = createMockPhase('extract');
+      const handler = createMockHandler([downloadPhase, extractPhase]);
+
+      mockPrisma.importJob.findUnique.mockResolvedValue(mockJob as any);
+      mockPrisma.importJob.update.mockResolvedValue({} as any);
+      mockHandlerRegistry.getOrThrow.mockReturnValue(handler);
+
+      await service.processJob('job-1');
+
+      // Verify checkpoint saved after download phase
+      expect(mockPrisma.importJob.update).toHaveBeenCalledWith({
+        where: { id: 'job-1' },
+        data: {
+          metadata: expect.objectContaining({
+            checkpoint: expect.objectContaining({
+              lastCompletedPhaseIndex: 0,
+              lastCompletedPhaseName: 'download',
+              phaseResults: expect.objectContaining({
+                download: expect.objectContaining({
+                  data: { downloadPath: '/tmp/test.zip', fileSize: 1000 },
+                }),
+              }),
+            }),
+          }),
+        },
+      });
+    });
+
+    it('should resume from checkpoint when resumeFromCheckpoint is true', async () => {
+      const checkpoint: ImportJobCheckpoint = {
+        lastCompletedPhaseIndex: 0,
+        lastCompletedPhaseName: 'download',
+        checkpointedAt: new Date().toISOString(),
+        phaseResults: {
+          download: {
+            completedAt: new Date().toISOString(),
+            data: { downloadPath: '/tmp/test.zip' },
+          },
+        },
+        fileState: {
+          downloadPath: '/tmp/test.zip',
+          downloadFileSize: 1000,
+        },
+      };
+      const mockJob = createMockJob({
+        id: 'job-1',
+        metadata: { checkpoint } as object,
+      });
+      const downloadPhase = createMockPhase('download');
+      const extractPhase = createMockPhase('extract');
+      const loadPhase = createMockPhase('load');
+      const cleanupPhase = createMockPhase('cleanup');
+      const handler = createMockHandler([downloadPhase, extractPhase, loadPhase, cleanupPhase]);
+
+      mockPrisma.importJob.findUnique.mockResolvedValue(mockJob as any);
+      mockPrisma.importJob.update.mockResolvedValue({} as any);
+      mockHandlerRegistry.getOrThrow.mockReturnValue(handler);
+
+      // Mock file exists for checkpoint validation
+      mockFs.existsSync.mockReturnValue(true);
+      mockFs.statSync.mockReturnValue({ size: 1000 } as any);
+
+      await service.processJob('job-1', true);
+
+      // Verify download phase NOT executed (skipped due to checkpoint)
+      expect(downloadPhase.execute).not.toHaveBeenCalled();
+      // Verify extract phase received the checkpoint data as previousResult
+      expect(extractPhase.execute).toHaveBeenCalledWith(
+        expect.objectContaining({ job: mockJob }),
+        { success: true, data: { downloadPath: '/tmp/test.zip' } },
+      );
+      // Verify remaining phases executed
+      expect(loadPhase.execute).toHaveBeenCalledTimes(1);
+      expect(cleanupPhase.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('should fall back to fresh start when checkpoint file validation fails', async () => {
+      const checkpoint: ImportJobCheckpoint = {
+        lastCompletedPhaseIndex: 0,
+        lastCompletedPhaseName: 'download',
+        checkpointedAt: new Date().toISOString(),
+        phaseResults: {
+          download: {
+            completedAt: new Date().toISOString(),
+            data: { downloadPath: '/tmp/test.zip' },
+          },
+        },
+        fileState: {
+          downloadPath: '/tmp/test.zip',
+          downloadFileSize: 1000,
+        },
+      };
+      const mockJob = createMockJob({
+        id: 'job-1',
+        metadata: { checkpoint } as object,
+      });
+      const downloadPhase = createMockPhase('download');
+      const extractPhase = createMockPhase('extract');
+      const handler = createMockHandler([downloadPhase, extractPhase]);
+
+      mockPrisma.importJob.findUnique.mockResolvedValue(mockJob as any);
+      mockPrisma.importJob.update.mockResolvedValue({} as any);
+      mockHandlerRegistry.getOrThrow.mockReturnValue(handler);
+
+      // Mock file does NOT exist - checkpoint validation should fail
+      mockFs.existsSync.mockReturnValue(false);
+
+      await service.processJob('job-1', true);
+
+      // Verify download phase WAS executed (fell back to fresh start)
+      expect(downloadPhase.execute).toHaveBeenCalledTimes(1);
+      expect(extractPhase.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('should fall back to fresh start when checkpoint file size mismatches', async () => {
+      const checkpoint: ImportJobCheckpoint = {
+        lastCompletedPhaseIndex: 0,
+        lastCompletedPhaseName: 'download',
+        checkpointedAt: new Date().toISOString(),
+        phaseResults: {
+          download: {
+            completedAt: new Date().toISOString(),
+            data: { downloadPath: '/tmp/test.zip' },
+          },
+        },
+        fileState: {
+          downloadPath: '/tmp/test.zip',
+          downloadFileSize: 1000,
+        },
+      };
+      const mockJob = createMockJob({
+        id: 'job-1',
+        metadata: { checkpoint } as object,
+      });
+      const downloadPhase = createMockPhase('download');
+      const extractPhase = createMockPhase('extract');
+      const handler = createMockHandler([downloadPhase, extractPhase]);
+
+      mockPrisma.importJob.findUnique.mockResolvedValue(mockJob as any);
+      mockPrisma.importJob.update.mockResolvedValue({} as any);
+      mockHandlerRegistry.getOrThrow.mockReturnValue(handler);
+
+      // Mock file exists but with wrong size
+      mockFs.existsSync.mockReturnValue(true);
+      mockFs.statSync.mockReturnValue({ size: 500 } as any); // Wrong size
+
+      await service.processJob('job-1', true);
+
+      // Verify download phase WAS executed (fell back to fresh start due to size mismatch)
+      expect(downloadPhase.execute).toHaveBeenCalledTimes(1);
+      expect(extractPhase.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('should start from beginning when no checkpoint exists and resumeFromCheckpoint is true', async () => {
+      const mockJob = createMockJob({ id: 'job-1', metadata: {} });
+      const downloadPhase = createMockPhase('download');
+      const extractPhase = createMockPhase('extract');
+      const handler = createMockHandler([downloadPhase, extractPhase]);
+
+      mockPrisma.importJob.findUnique.mockResolvedValue(mockJob as any);
+      mockPrisma.importJob.update.mockResolvedValue({} as any);
+      mockHandlerRegistry.getOrThrow.mockReturnValue(handler);
+
+      await service.processJob('job-1', true);
+
+      // Verify both phases executed (no checkpoint to resume from)
+      expect(downloadPhase.execute).toHaveBeenCalledTimes(1);
+      expect(extractPhase.execute).toHaveBeenCalledTimes(1);
     });
   });
 });
